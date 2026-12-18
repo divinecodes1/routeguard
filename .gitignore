@@ -3,3 +3,10 @@ __pycache__/
 data/
 ros/.pixi/
 ros/bags/
+
+# local AI-assistant files
+CLAUDE.md
+AGENTS.md
+.claude/
+.codex/
+.agents/
