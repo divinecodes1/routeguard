@@ -10,3 +10,6 @@ AGENTS.md
 .claude/
 .codex/
 .agents/
+
+# Windows PowerShell module cache (written by the shell, not project code)
+Microsoft/

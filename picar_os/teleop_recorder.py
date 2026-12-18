@@ -16,7 +16,7 @@ Layout, one folder per episode (data/teleop/<episode_id>/):
   steps.jsonl    one JSON line per step (see Step below)
   front/000000.jpg, rear/000000.jpg
 
-Why these choices (research_notes/VLA models for small robot cars/data_training_small_cars.md):
+Why these choices (research_notes/vla-small-robot-cars/data_training_small_cars.md):
 log at the control rate with the executed command, not only at model-query times; about 50
 episodes per task to start; an "erase last seconds" button and idle skipping as in DonkeyCar,
 because clean, consistent driving matters more than volume. training/vla/convert_to_lerobot.py

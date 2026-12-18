@@ -102,4 +102,4 @@ python training/vla/convert_to_lerobot.py convert --src data/teleop --out datase
     --repo-id <hf_user>/picar_teleop --results success
 ```
 
-Training runs on a GPU (workstation, Kaggle or Colab), never on the Pi. For a SmolVLA or ACT baseline, see `research_notes/VLA models for small robot cars/data_training_small_cars.md`.
+Training runs on a GPU (workstation, Kaggle or Colab), never on the Pi. For a SmolVLA or ACT baseline, see `research_notes/vla-small-robot-cars/data_training_small_cars.md`.
