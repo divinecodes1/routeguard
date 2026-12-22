@@ -1,7 +1,22 @@
-# PiCar OS runs on Raspberry Pi OS (Bookworm, 64-bit) with SunFounder's stack installed
-# system-wide (robot-hat, picar-x, vilib - see the PiCar-X docs). Those bring:
-#   picamera2, opencv, numpy, flask, tflite-runtime, vosk, sounddevice, piper-tts, pyserial
+# PiCar OS 1.0.0 runtime dependencies.
 #
-# Extra dependency for the Claude-powered agent (installed for user pi):
+# On the car (Raspberry Pi OS Bookworm, 64-bit, Python 3.11) most of these already come from apt and
+# SunFounder's installers (robot-hat, picar-x, vilib - see the PiCar-X docs); the bounds below are met by
+# what 1.0.0 was tested with, so on a set-up car this only adds what is missing (normally: nothing):
 #   pip3 install --user --break-system-packages -r requirements.txt
-anthropic>=1.0
+flask>=2.2,<4                # tested: 2.2.2 (apt python3-flask)
+werkzeug>=2.2,<4             # tested: 2.2.2 (apt)
+numpy>=1.24,<2               # tested: 1.26.4; tflite-runtime and apt picamera2/simplejpeg are built for NumPy 1.x
+requests>=2.28,<3            # tested: 2.28.1 (apt) - Azure services, RouteGuard cloud client
+pyserial>=3.5,<4             # tested: 3.5 (apt) - USB/UART GPS
+anthropic>=2.6,<3            # tested: 2.6.0 - Claude driver agent (optional: Azure or offline without a key)
+
+# Not installed from this file (system packages / hardware-specific; PiCar OS degrades without them):
+#   python3-picamera2 0.3.31 + libcamera (apt)     cameras
+#   opencv: opencv-contrib-python 5.0 on the car    any OpenCV 4.6+ works; do not add a second cv2 package
+#   robot-hat 2.5.8, picar-x (SunFounder)           motors, servos, sensors
+#   tflite-runtime 2.14 (vilib)                     CPU object detector fallback
+#   vosk 0.3.45, sounddevice 0.5                    offline push-to-talk recognition
+#   piper-tts 1.8 (+ onnxruntime)                   neural voice; espeak-ng is the fallback
+# Training / export tools: training/requirements.txt (workstation, never the Pi).
+# Tests: requirements-dev.txt.

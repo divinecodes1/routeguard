@@ -61,7 +61,7 @@ The fail-safe stops the run-away car. This phase removes the cause.
 | # | Decision | Recommendation | Agent work after the decision |
 |---|---|---|---|
 | 2.1 | Require the PIN to view the camera and status | Yes, whenever a PIN is set | A session cookie after PIN entry, checked on GET `/stream.mjpg`, `/snapshot.jpg`, `/api/*` |
-| 2.2 | PIN brute-force protection | Yes | 5 wrong PINs means a 60 s lockout per client IP, plus a log event |
+| 2.2 | PIN brute-force protection | **Done in 1.0.0** | 5 different wrong PINs from one client IP mean a 60 s lockout (HTTP 429), plus a warning event. Turning the E-stop on never needs the PIN |
 | 2.3 | HTTPS-only control | Optional: the self-signed certificate is awkward on phones | Redirect POSTs from `:8080` to `:8443` when TLS is on |
 | 2.4 | E-stop cancels in-flight AI requests | Yes | Cancellable HTTP sessions in `agent.py` / `azure_brain.py` / `vla.py`. The E-stop closes them |
 | 2.5 | Battery sensor stale | Yes | `power.stale` after 30 s without a reading. The UI shows "unknown"; the autopilot is allowed, with a warning |

@@ -1,0 +1,27 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      # No car hardware here: picamera2, robot-hat, tflite-runtime, vosk and sounddevice are absent,
+      # so PiCar OS runs simulated and the tests that need them skip. The car uses its own OpenCV;
+      # CI needs one too (headless, NumPy 1.x compatible like the car).
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt "opencv-python-headless>=4.6"
+      - name: Run tests
+        run: python -m pytest -q -rs

@@ -9,7 +9,7 @@ flowchart TB
     end
 
     subgraph SERVER["server.py - Flask :8080 / :8443"]
-        API["REST API<br/>PIN + CSRF on POST · 400 on bad/NaN input"]
+        API["REST API<br/>Host allowlist · 1 MiB body cap · CSRF on POST<br/>PIN + lockout (E-stop on exempt) · 400 on bad/NaN input"]
         SET["settings.py<br/>validated, atomic writes"]
         SEC["secrets.py<br/>data/secrets.json, write-only"]
     end

@@ -1,0 +1,7 @@
+# Test tools. On the car, use a venv that sees the system packages so nothing system-wide changes:
+#   python3 -m venv --system-site-packages ~/.venvs/picar-test
+#   ~/.venvs/picar-test/bin/pip install -r requirements-dev.txt
+#   ~/.venvs/picar-test/bin/python -m pytest
+# CI (.github/workflows/tests.yml) installs requirements.txt + this file + opencv-python-headless.
+pytest>=7
+pyyaml>=6.0                  # tests/test_training_tools.py (skipped without it)

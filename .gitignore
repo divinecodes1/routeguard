@@ -1,6 +1,16 @@
 __pycache__/
 *.pyc
+.pytest_cache/
 data/
+*.tmp
+*.tmp.*
+
+# secrets and keys (the app keeps its own in data/, ignored above)
+.env
+.env.*
+secrets.json
+*.pem
+*.key
 ros/.pixi/
 ros/bags/
 
