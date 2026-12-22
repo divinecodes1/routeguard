@@ -5,3 +5,4 @@
 # CI (.github/workflows/tests.yml) installs requirements.txt + this file + opencv-python-headless.
 pytest>=7
 pyyaml>=6.0                  # tests/test_training_tools.py (skipped without it)
+pillow>=9.4                  # converter's broken-JPEG check (apt python3-pil 9.4 on the car)

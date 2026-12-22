@@ -65,7 +65,13 @@ class FakeCam(Camera):
         super().__init__(width=64, height=48, **kw)
         self.plan, self.picams = list(plan), []
 
+    reopen_gate: threading.Event | None = None
+
     def _open(self):
+        if self.reopen_gate is not None and self.picams:
+            # hold a reopen so the test sees the stalled state: a fake reopens in ~1 ms, and how fast
+            # depends on the machine (OpenCV build), which made the assertions below a race
+            self.reopen_gate.wait(2.0)
         self._picam = self.plan.pop(0) if self.plan else HangingPicam()
         self.picams.append(self._picam)
         self._wait_kw = {"wait": camera_mod.CAPTURE_WAIT_S}
@@ -92,6 +98,7 @@ def fast():
 def test_stalled_capture_is_detected_flagged_and_recovered(fast):
     stuck = HangingPicam(good=5)
     cam = FakeCam([stuck])
+    cam.reopen_gate = threading.Event()
     cam.start()
     try:
         assert _wait(lambda: cam._frame_seq >= 5)
@@ -100,6 +107,7 @@ def test_stalled_capture_is_detected_flagged_and_recovered(fast):
         assert st["stalled"] is True and st["stalls"] == 1 and "stalled" in (st["error"] or "")
         assert st["frame_age"] is not None and st["frame_age"] > 0.3
         assert cam.snapshot() is None            # the frozen frame is never handed out as "now"
+        cam.reopen_gate.set()
         # recovery: the stuck camera was released (without waiting on it) and a new one opened
         assert _wait(lambda: len(cam.picams) == 2 and cam.available and not cam.stalled)
         assert stuck.closed
