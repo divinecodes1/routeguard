@@ -28,6 +28,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Callable
 
+from ..camera import camera_frozen
 from ..modes import Command, LineFollowMode, Mode, Sensors
 from ..settings import gateway_url_ok
 from .cloud_client import GatewayClient, device_token
@@ -79,6 +80,10 @@ class CameraDetections(DetectorSource):
     def status(self) -> dict:
         cam = self.cam
         camera = True if cam.available else (False if cam.error else None)
+        if camera_frozen(cam):
+            # stalled (or no new frame for FRAME_STALE_S): even once reopened, a mission must not
+            # start on a camera that is not delivering - SELF_CHECK fails instead of waiting
+            camera = False
         if cam.ai_source != "routeguard":
             model = False                       # stock COCO labels are not RouteGuard classes
         elif cam.ai_ok:

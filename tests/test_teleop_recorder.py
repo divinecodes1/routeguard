@@ -51,7 +51,9 @@ def rig(tmp_path):
     brain, front, rear, clock = FakeBrain(), FakeCam(), FakeCam(on_demand=True), Clock()
     rec = TeleopRecorder(brain, front, rear, base_dir=tmp_path, clock=clock, wall=lambda: 1_765_000_000.0)
     rec._run = lambda: None                    # drive steps by hand with the fake clock
-    return rec, brain, front, rear, clock
+    yield rec, brain, front, rear, clock
+    if rec.recording:                          # close steps.jsonl (ResourceWarning otherwise)
+        rec.stop("failure")
 
 
 def steps(rec):

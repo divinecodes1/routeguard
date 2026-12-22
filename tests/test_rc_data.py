@@ -326,6 +326,7 @@ def test_blackbox_rotates_by_size_and_keeps_bounded_file_count(tmp_path):
     assert len(files) <= 3
     assert all(f.stat().st_size <= 400 + 200 for f in files)
     assert len(bb.load(files)) > 0
+    rec.f.close()
 
 
 def test_blackbox_journal_lines_do_not_fsync(tmp_path):
@@ -337,3 +338,4 @@ def test_blackbox_journal_lines_do_not_fsync(tmp_path):
         rec.write({"t": 2.0, "boot": "x", "kind": "s"})
     assert fsync.call_count == 1
     assert len(bb.load([rec.path])) == 21
+    rec.f.close()

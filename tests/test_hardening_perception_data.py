@@ -262,7 +262,9 @@ def rig(tmp_path):
     clock, front = Clock(), FakeCam()
     rec = TeleopRecorder(FakeBrain(), front, None, base_dir=tmp_path, clock=clock, wall=lambda: 1_765_000_000.0)
     rec._run = lambda: None
-    return rec, front, clock
+    yield rec, front, clock
+    if rec.recording:                          # close steps.jsonl (ResourceWarning otherwise)
+        rec.stop("failure")
 
 
 def test_same_task_same_second_gets_its_own_folder(rig):

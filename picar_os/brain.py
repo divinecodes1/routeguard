@@ -21,7 +21,7 @@ import statistics
 import threading
 import time
 
-from .camera import Camera
+from .camera import Camera, camera_blind
 from .gps import GpsService, Mission
 from .hardware import Hardware
 from .modes import AgentMode, Command, Mode, Sensors, build_modes, stopping_distance
@@ -95,6 +95,7 @@ class Brain:
         self._pedestrian_seen = float("-inf")   # last tick a person made us yield
         self._sonar_ok = True
         self._camera_ok = True
+        self._camera_stalls = 0            # cam.stalls last seen: a new stall raises an event
         self._detector_warned = False
         self.intervention: dict | None = None      # {layer, reason, t}
         self.interventions: collections.deque[dict] = collections.deque(maxlen=20)
@@ -362,11 +363,12 @@ class Brain:
             if p and p.target_mode else None
         objects = p.fresh_objects() if p else []
         lane = (p.fresh_lane() if hasattr(p, "fresh_lane") else p.lane) if p else None
-        frame_age = getattr(self.cam, "frame_age", None)
-        age = frame_age() if callable(frame_age) else None
-        # age None: no camera / nothing captured yet; `stalled` is set by the camera's own watchdog
-        camera_ok = not (isinstance(age, (int, float)) and age > CAMERA_STALE) \
-            and getattr(self.cam, "stalled", False) is not True
+        # the shared rule (camera.camera_blind): stalled, no new frame for CAMERA_STALE s, or a real
+        # camera that is not open. Perception drops its results on the same rule a bit earlier
+        # (Perception.CAMERA_STALE), so whenever this caps the speed, no stale target/lane is left.
+        camera_ok = not camera_blind(self.cam, CAMERA_STALE)
+        stalls = getattr(self.cam, "stalls", 0)
+        stalls = stalls if isinstance(stalls, int) else 0
         fix = self.gps.current() if self.gps else None
         heading = self.gps.heading()[0] if self.gps else None
 
@@ -412,12 +414,15 @@ class Brain:
             # ---------------- 2a. frozen camera ----------------------------
             # The front camera can freeze without an error. That blinds the detector and the
             # stuck guard (which then never fires), so autopilots crawl as without a detector.
+            if stalls > self._camera_stalls:
+                self.event(f"Front camera stalled - reconnecting it (stall {stalls} since start).", "warn")
+            self._camera_stalls = stalls
             if camera_ok != self._camera_ok:
                 self._camera_ok = camera_ok
                 if camera_ok:
                     self.event("Front camera delivering frames again.")
                 else:
-                    self.event("Front camera stopped delivering frames - autopilot speed limited.", "warn")
+                    self.event("Front camera not delivering frames - autopilot speed limited.", "warn")
             if not camera_ok and mode.autonomous and cmd.speed > NO_DETECTOR_CAP:
                 cmd.speed = NO_DETECTOR_CAP
                 status = "camera frozen - driving slowly"

@@ -31,7 +31,7 @@ from .agent import MODEL, AgentHub, AgentTools, Memory
 from .azure import VOICES, AzureError, AzureServices, route_waypoints
 from .battery import BatteryMonitor
 from .brain import Brain
-from .failsafe import LoopWatchdog
+from .failsafe import LoopWatchdog, reset_motor_controller
 from .camera import FRONT_SENSOR, REAR_SENSOR, Camera, select_ai_model
 from .floorcal import KINDS as FLOOR_KINDS, CalibrationError, FloorCalibration
 from .gps import GpsService, Mission, Places
@@ -59,7 +59,11 @@ PIN_MAX_TRIES = 5         # different wrong PINs from one client address...
 PIN_LOCKOUT_S = 60.0      # ...lock it out this long (a 4-digit PIN would otherwise fall in minutes)
 PIN_TRIES_WINDOW_S = 600.0
 # Host names no public DNS can hand out, so a DNS-rebinding page can never use them (see check_host)
-LOCAL_SUFFIXES = (".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain", ".localhost")
+# .fritz.box: names a FRITZ!Box router answers itself for its LAN (raspberrypi.fritz.box) instead of asking
+# public DNS. (.box is a public TLD: a browser using its own DNS-over-HTTPS bypasses the router - small
+# residual risk, accepted because this is the name the owner's router hands out.)
+LOCAL_SUFFIXES = (".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain", ".localhost",
+                  ".fritz.box")
 
 
 def allowed_hosts_from_env() -> tuple[str, ...]:
@@ -319,10 +323,12 @@ def create_app(brain: Brain, pin: str | None = None, hub: AgentHub | None = None
     @app.get("/api/state")
     def api_state():
         since = request.args.get("events_since", type=int, default=0)
+        cam_st = cam.status()
         return jsonify(
             **brain.telemetry,
-            camera={"available": cam.available, "fps": cam.fps_measured, "error": cam.error,
-                    "ai": cam.status().get("ai")},
+            # health fields too: the app shows "stalled - reconnecting" from them
+            camera={k: cam_st.get(k) for k in ("available", "fps", "error", "frame_age", "stale", "stalled",
+                                               "stalls", "ai")},
             rear_camera=rear.status() if rear else None,
             perception=perception.snapshot() if perception else None,
             gps=gps.status() if gps else None,
@@ -334,6 +340,7 @@ def create_app(brain: Brain, pin: str | None = None, hub: AgentHub | None = None
             events=[e for e in list(brain.events) if e["id"] > since],   # snapshot: the brain thread appends
             simulated=hw.simulated,
             app_started=brain.started,      # event/agent ids restart with the app: the UI resyncs on change
+            version=__version__,
         )
 
     @app.get("/api/system")
@@ -1029,6 +1036,33 @@ def ensure_certificate() -> tuple[str, str] | None:
 
 
 # --------------------------------------------------------------------- main
+SHUTDOWN_TIMEOUT_S = 6.0  # clean-up longer than this is stuck in a driver: stop the wheels and exit
+
+
+def stop_car(brain: Brain) -> None:
+    """First shutdown step: end the control loop and stop the motors before anything slow (VLA, agent,
+    cameras) is stopped. Only the brain loop commands the motors, so nothing restarts them after this."""
+    try:
+        brain.stop()                          # joins the loop (<= 2 s), then hw.stop() even if it hung
+    except Exception:  # noqa: BLE001 - try the motors directly
+        log.exception("brain stop failed during shutdown")
+        try:
+            brain.hw.stop()
+        except Exception:  # noqa: BLE001
+            log.exception("motor stop failed during shutdown")
+
+
+def force_exit(hw: Hardware, code: int = 0) -> None:
+    """Shutdown timer: clean-up hung (audio, camera or I2C driver). Stop the wheels without waiting on
+    any lock a stuck thread may hold, then exit. Started by hand there is no ExecStopPost to do it."""
+    t = threading.Thread(target=hw.stop, name="exit-motor-stop", daemon=True)
+    t.start()
+    t.join(0.5)                               # hw.lock may be held by the thread that hung
+    if not hw.simulated:
+        reset_motor_controller()              # MCU reset over GPIO: works with a stuck I2C bus too
+    os._exit(code)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="picar-os", description="PiCar-X autonomous car OS")
     parser.add_argument("--host", default="0.0.0.0")
@@ -1043,6 +1077,7 @@ def main(argv: list[str] | None = None) -> None:
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     for noisy in ("werkzeug", "picamera2", "httpx", "httpx2", "anthropic"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+    log.info("PiCar OS %s starting%s", __version__, " (simulation)" if args.simulate else "")
 
     store = SettingsStore()
     hw = Hardware(simulate=args.simulate)
@@ -1118,13 +1153,14 @@ def main(argv: list[str] | None = None) -> None:
     try:
         app.run(host=args.host, port=args.port, threaded=True, use_reloader=False)
     finally:
-        log.info("shutting down")
-        loop_dog.stop()                        # a deliberate shutdown is not a stall
-        # If a driver (audio, camera, I2C) blocks during cleanup, don't hang forever:
-        # systemd / the user expects the process to end.
-        watchdog = threading.Timer(6.0, lambda: os._exit(0))
+        # If a driver (audio, camera, I2C) blocks during cleanup, don't hang forever: systemd / the
+        # user expects the process to end - and the wheels to stop, even if stopping them hangs.
+        watchdog = threading.Timer(SHUTDOWN_TIMEOUT_S, force_exit, args=(hw,))
         watchdog.daemon = True
         watchdog.start()
+        stop_car(brain)                        # before anything slow below: the car stops first
+        loop_dog.stop()                        # a deliberate shutdown is not a stall
+        log.info("shutting down")
         vla.stop("shutting down")
         if app.teleop.recording:
             app.teleop.stop("failure", "PiCar OS shut down during the episode")

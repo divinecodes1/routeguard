@@ -195,6 +195,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
   background: rgba(167, 139, 250, .22); border: 1px solid rgba(167, 139, 250, .6); color: #ddd6fe;
 }
 .rear-badge svg { width: 14px; height: 14px; }
+.cam-badge { background: rgba(251, 191, 36, .22); border-color: rgba(251, 191, 36, .6); color: #fde68a; }
 .stage.mirror #video { transform: scaleX(-1); }
 .stage.rear #ar { display: none; }
 .decision {

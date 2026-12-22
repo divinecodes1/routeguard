@@ -282,6 +282,8 @@ function renderState(st) {
   $("#hud-dist").textContent = st.distance != null ? Math.round(st.distance) : "—";
   $("#drive-explore").classList.toggle("on", st.mode === "avoid");
   Rear.update();
+  // overlay badge (absolute HUD): no layout shift when the camera watchdog is reopening the front camera
+  $("#cam-badge").classList.toggle("hidden", !st.camera?.stalled);
   if (st.mode !== "manual" && !drive.held) { cam.pan = st.pan; cam.tilt = st.tilt; }
 
   // autopilot view

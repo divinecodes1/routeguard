@@ -77,8 +77,8 @@ class HostTests(Base):
                 self.assertEqual(self.client.get("/api/info", base_url=base).status_code, 200)
 
     def test_extra_hosts(self):
-        self.assertFalse(host_allowed("picar.fritz.box"))
-        self.assertTrue(host_allowed("PiCar.Fritz.Box:8443", ("picar.fritz.box",)))
+        self.assertFalse(host_allowed("picar.example.org"))     # (*.fritz.box is local: test_rc_integration)
+        self.assertTrue(host_allowed("PiCar.Example.Org:8443", ("picar.example.org",)))
         self.assertTrue(host_allowed("anything.example", ("*",)))
         with mock.patch.dict("os.environ", {"PICAR_OS_ALLOWED_HOSTS": " Car.Example.org. , other.net"}):
             self.assertEqual(server_mod.allowed_hosts_from_env(), ("car.example.org", "other.net"))

@@ -102,6 +102,24 @@ def pick_index(infos: list[dict], model: str | None) -> int | None:
     return None
 
 
+def camera_frozen(cam, max_age: float = FRAME_STALE_S) -> bool:
+    """The one "front camera stopped delivering" rule shared by perception, brain and RouteGuard: the
+    stall watchdog fired, or the newest frame is older than max_age. No frame yet (simulation, still
+    opening) is not frozen. Duck-typed (getattr) so test fakes without these fields read as healthy."""
+    if getattr(cam, "stalled", False) is True:
+        return True
+    frame_age = getattr(cam, "frame_age", None)
+    age = frame_age() if callable(frame_age) else None
+    return isinstance(age, (int, float)) and age > max_age
+
+
+def camera_blind(cam, max_age: float = FRAME_STALE_S) -> bool:
+    """camera_frozen, or a real (non-simulated) camera that is not open: missing at boot, lost or being
+    reopened after a stall - it delivers no frames either, so autonomy must not count on vision."""
+    return camera_frozen(cam, max_age) or (
+        getattr(cam, "simulate", True) is False and getattr(cam, "available", True) is False)
+
+
 def _release(cam, name: str, wait: float) -> bool:
     """Stop and close a Picamera2 on a throwaway thread, waiting at most `wait` s. A call stuck in the
     driver is abandoned (returns False) instead of hanging the caller, e.g. the service shutdown."""

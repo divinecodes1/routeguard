@@ -26,9 +26,10 @@ Environment=PYTHONUNBUFFERED=1
 # Use 6+ digits: 5 different wrong PINs lock a client out for 60 s. Stopping (E-stop on)
 # never needs the PIN; releasing it does.
 # The app answers only to IP addresses, single-label names (raspberrypi) and local names
-# (*.local, *.lan, *.home.arpa ...) - a guard against DNS rebinding. Opening it by another
-# name (dynamic DNS, *.fritz.box, a reverse proxy) needs that name listed here (* = any):
-# Environment=PICAR_OS_ALLOWED_HOSTS=picar.fritz.box
+# (*.local, *.lan, *.home.arpa, *.fritz.box ...) - a guard against DNS rebinding. Opening it by
+# another name (dynamic DNS such as *.myfritz.net, a reverse proxy) needs that name listed here
+# (comma-separated; * = any):
+# Environment=PICAR_OS_ALLOWED_HOSTS=mycar.example.myfritz.net
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=15

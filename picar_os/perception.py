@@ -20,6 +20,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .camera import camera_blind
 from .vision import Target, Vision
 
 log = logging.getLogger(__name__)
@@ -262,6 +263,8 @@ class Perception:
                 continue
             seq, frame = self.camera.frame_with_seq()
             if frame is None or seq == last_seq:
+                if self.camera_stale():
+                    self._drop_results()      # _process() never runs without new frames
                 time.sleep(0.02)
                 continue
             last_seq = seq
@@ -329,9 +332,22 @@ class Perception:
             self.lane = None
 
     # ------------------------------------------------------------- queries
+    # The camera froze or is gone (camera.camera_blind): drop every vision result. Earlier than the
+    # brain's speed cap (brain.CAMERA_STALE, 2 s) on purpose: by the time the car is limited to a
+    # crawl it has nothing stale left to follow. ~30 fps normally, so 1 s is far beyond a hiccup.
+    CAMERA_STALE = 1.0
+
+    def camera_stale(self) -> bool:
+        return camera_blind(self.camera, self.CAMERA_STALE)
+
+    def _drop_results(self) -> None:
+        # timestamps stay: detector_healthy must still see that no detection arrived
+        if self.objects or self.target is not None or self.lane is not None:
+            self.objects, self.target, self.lane = [], None, None
+
     def fresh_objects(self, max_age: float = 0.8) -> list[Detection]:
         objs, t = self.objects, self.objects_t
-        return objs if time.monotonic() - t < max_age else []
+        return objs if time.monotonic() - t < max_age and not self.camera_stale() else []
 
     # target/lane are only cleared in _process(): when the camera freezes (no new frames, no
     # error) or this thread dies, the last one would stay "seen" forever and Follow/Lane keep
@@ -340,16 +356,19 @@ class Perception:
 
     def fresh_target(self, max_age: float = VISION_STALE) -> Target | None:
         target, t = self.target, self.target_t
-        return target if time.monotonic() - t < max_age else None
+        return target if time.monotonic() - t < max_age and not self.camera_stale() else None
 
     def fresh_lane(self, max_age: float = VISION_STALE) -> Lane | None:
         lane, t = self.lane, self.lane_t
-        return lane if time.monotonic() - t < max_age else None
+        return lane if time.monotonic() - t < max_age and not self.camera_stale() else None
 
     def snapshot(self) -> dict:
         # read each result once: the perception thread may set it to None between a check and a use
-        target, lane, motion = self.target, self.lane, self.motion[-1] if self.motion else None
+        stale = self.camera_stale()
+        target, lane = (None, None) if stale else (self.target, self.lane)
+        motion = self.motion[-1] if self.motion else None
         return {
+            "camera_stale": stale,
             "objects": [d.to_dict() for d in self.fresh_objects()],
             "target": target.to_dict() | {"box": self._norm_box(target)} if target else None,
             "lane": lane.to_dict() if lane else None,

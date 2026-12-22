@@ -561,7 +561,9 @@ class ApiTests(TmpStoreMixin, unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_index_and_state(self):
-        self.assertEqual(self.client.get("/").status_code, 200)
+        r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        r.close()                                  # send_from_directory keeps the file open until closed
         st = self.client.get("/api/state").get_json()
         for key in ("mode", "gps", "perception", "mission", "stopping_distance"):
             self.assertIn(key, st)
