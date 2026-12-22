@@ -263,7 +263,8 @@ class ListenerTests(Base):
         self.assertFalse(Settings().wake_word)
         lst, got = self.make("")
         lst._running = True
-        self.store.update({"wake_word": False})
+        self.assertFalse(lst.listen_once())          # voice master switch is off by default too
+        self.store.update({"wake_word": False, "voice_enabled": True})
         self.assertTrue(lst.listen_once())
         self.assertTrue(lst._ptt.is_set())
 

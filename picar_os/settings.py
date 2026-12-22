@@ -203,7 +203,18 @@ class SettingsStore:
             current = getattr(target, key)
             try:
                 if isinstance(current, bool):
-                    value = value if isinstance(value, bool) else str(value).lower() in ("1", "true", "yes", "on")
+                    # null / "maybe" must not read as False: that would switch off obstacle_brake,
+                    # cliff_guard or traffic_rules. Unrecognised values leave the setting alone.
+                    if not isinstance(value, bool):
+                        text = str(value).strip().lower()
+                        if isinstance(value, (int, float)) and math.isfinite(value):
+                            value = value != 0
+                        elif isinstance(value, str) and text in ("1", "true", "yes", "on"):
+                            value = True
+                        elif isinstance(value, str) and text in ("0", "false", "no", "off"):
+                            value = False
+                        else:
+                            continue
                 elif isinstance(current, (int, float)):
                     number = float(value)
                     if not math.isfinite(number):        # Infinity / NaN from JSON: skip the key

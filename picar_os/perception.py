@@ -333,6 +333,19 @@ class Perception:
         objs, t = self.objects, self.objects_t
         return objs if time.monotonic() - t < max_age else []
 
+    # target/lane are only cleared in _process(): when the camera freezes (no new frames, no
+    # error) or this thread dies, the last one would stay "seen" forever and Follow/Lane keep
+    # would drive on towards it. Generous enough for 1 Hz processing when the CPU is hot.
+    VISION_STALE = 1.5
+
+    def fresh_target(self, max_age: float = VISION_STALE) -> Target | None:
+        target, t = self.target, self.target_t
+        return target if time.monotonic() - t < max_age else None
+
+    def fresh_lane(self, max_age: float = VISION_STALE) -> Lane | None:
+        lane, t = self.lane, self.lane_t
+        return lane if time.monotonic() - t < max_age else None
+
     def snapshot(self) -> dict:
         # read each result once: the perception thread may set it to None between a check and a use
         target, lane, motion = self.target, self.lane, self.motion[-1] if self.motion else None

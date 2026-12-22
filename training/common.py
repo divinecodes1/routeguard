@@ -165,13 +165,17 @@ def read_predictions(path: Path) -> dict[str, list[RawDetection]]:
         if row.get("inference") is False:
             continue                     # recorder frame without a new IMX500 result: not evaluable
         dets = []
-        for d in row.get("detections", []):
-            score, box = float(d["score"]), tuple(float(v) for v in d["box"])
+        for d in row.get("detections") or []:
+            try:
+                label, score, box = d["label"], float(d["score"]), tuple(float(v) for v in d["box"])
+            except (KeyError, TypeError, ValueError):
+                bad += 1                 # one malformed detection must not abort the whole evaluation
+                continue
             if math.isfinite(score) and len(box) == 4 and all(math.isfinite(v) for v in box):
-                dets.append(RawDetection(d["label"], score, box))  # type: ignore[arg-type]
+                dets.append(RawDetection(label, score, box))  # type: ignore[arg-type]
         out.setdefault(image_key(row["image"]), []).extend(dets)
     if bad:
-        print(f"warning: {path}: skipped {bad} unreadable line(s)", file=sys.stderr)
+        print(f"warning: {path}: skipped {bad} unreadable line(s) or detection(s)", file=sys.stderr)
     return out
 
 

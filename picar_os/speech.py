@@ -85,8 +85,9 @@ class Speech:
         self._azure_warned = False
 
     def start(self) -> None:
-        if not self.store.s.voice_enabled:
-            self._running = False
+        # The worker always runs and idles while voice_enabled is off: the switch is changed live in
+        # the app, and a worker that never started (or exited) would keep the car mute until a restart.
+        if self._running:
             return
         self._running = True
         threading.Thread(target=self._run, name="speech", daemon=True).start()
@@ -130,9 +131,16 @@ class Speech:
             proc.terminate()
 
     def _run(self) -> None:
-        if not self.simulate and self.store.s.voice == "piper" and PIPER_MODEL.exists():
-            self._piper_wav("ready")      # load the voice model now (~4 s) so the first reply isn't delayed
-        while self._running and self.store.s.voice_enabled:
+        preloaded = False
+        while self._running:
+            if not self.store.s.voice_enabled:
+                self.clear()              # nothing queued before the switch went off is spoken later
+                time.sleep(0.5)
+                continue
+            if not preloaded:
+                preloaded = True
+                if not self.simulate and self.store.s.voice == "piper" and PIPER_MODEL.exists():
+                    self._piper_wav("ready")  # load the voice model now (~4 s) so the first reply isn't delayed
             try:
                 text, voice = self.q.get(timeout=0.5)
             except queue.Empty:
@@ -243,13 +251,13 @@ class Listener:
         self.wake_conf = 0.0
 
     def start(self) -> None:
-        if not self.store.s.voice_enabled:
-            self.state = "off"
-            self._running = False
-            return
         if self.simulate:
             self.state, self.error = "unavailable", "simulation"
             return
+        if self._running:
+            return
+        # Started even while voice_enabled is off so the app's switch works live; the thread touches
+        # neither the microphone nor the recogniser until the switch is on (see _run).
         self._running = True
         threading.Thread(target=self._run, name="listener", daemon=True).start()
 
@@ -289,8 +297,11 @@ class Listener:
         return None, int(info["default_samplerate"])
 
     def _run(self) -> None:
-        if not self.store.s.voice_enabled:
+        while self._running and not self.store.s.voice_enabled:
             self.state = "off"
+            self._ptt.clear()
+            self._ptt.wait(0.5)
+        if not self._running:
             return
         try:
             import sounddevice as sd
@@ -317,7 +328,12 @@ class Listener:
             except queue.Full:
                 pass
 
-        while self._running and self.store.s.voice_enabled:
+        while self._running:
+            if not self.store.s.voice_enabled:     # master switch off: microphone closed, PTT ignored
+                self.state = "off"
+                self._ptt.clear()
+                self._ptt.wait(0.5)
+                continue
             if not self.store.s.wake_word:
                 if self._ptt.is_set():
                     self._ptt.clear()
@@ -334,7 +350,7 @@ class Listener:
                 with sd.RawInputStream(samplerate=rate, blocksize=4000, device=self.device,
                                        dtype="int16", channels=1, callback=callback):
                     self.state, self.error = "listening", None
-                    while self._running and self.store.s.wake_word:
+                    while self._running and self.store.s.wake_word and self.store.s.voice_enabled:
                         try:
                             data = q.get(timeout=0.5)
                         except queue.Empty:
@@ -420,7 +436,7 @@ class Listener:
             with sd.RawInputStream(samplerate=rate, blocksize=4000, device=self.device,
                                    dtype="int16", channels=1, callback=callback):
                 self.state, self.partial = "ptt", ""
-                while self._running:
+                while self._running and self.store.s.voice_enabled:
                     elapsed = time.monotonic() - started
                     if elapsed > 12 or (elapsed > 6 and not heard_speech):
                         break                      # nothing said, or talking too long
@@ -437,6 +453,8 @@ class Listener:
                     else:
                         self.partial = json.loads(rec.PartialResult()).get("partial", "")
                         heard_speech = heard_speech or bool(self.partial)
+                if not self.store.s.voice_enabled:
+                    return                         # switched off mid-sentence: drop what was heard
                 if not text:
                     text = json.loads(rec.FinalResult()).get("text", "")
         except Exception as exc:  # noqa: BLE001

@@ -537,7 +537,11 @@ class AgentTools:
                     or isinstance(a["lat"], bool) or isinstance(a["lon"], bool):
                 return "Those coordinates are not valid (lat -90..90, lon -180..180).", True
             here = self.gps.current() if self.gps else None
-            if here is not None and haversine(here.lat, here.lon, lat, lon) > MAX_NAV_M:
+            if here is None:
+                # without a fix the MAX_NAV_M range check can't run, and the car would set off for
+                # any point on Earth the moment a fix arrives
+                return "I need a GPS fix before I can drive to coordinates.", True
+            if haversine(here.lat, here.lon, lat, lon) > MAX_NAV_M:
                 return (f"That point is {haversine(here.lat, here.lon, lat, lon) / 1000:.1f} km away - too far "
                         "for me (my battery lasts about 1 km of driving)."), True
         else:

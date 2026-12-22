@@ -115,6 +115,7 @@ class TeleopRecorder:
         self.base_dir = Path(base_dir)
         self.clock, self.wall = clock, wall
         self.lock = threading.Lock()
+        self._meta_lock = threading.Lock()   # one episode.json writer at a time: they share the .tmp file
         self.episode: Episode | None = None
         self.dir: Path | None = None
         self._steps_f = None
@@ -177,7 +178,9 @@ class TeleopRecorder:
             self._fresh_t = {"front": self._t0, "rear": self._t0}
             self._stale = set()
         self._write_meta()
-        self._stop.clear()
+        # a fresh event per episode: a previous loop that outlived stop()'s join (SD card stall) keeps
+        # its own set event and exits, instead of being revived to record this episode a second time
+        self._stop = threading.Event()
         self._rate_hz = rate_hz
         self._thread = threading.Thread(target=self._run, name="teleop-recorder", daemon=True)
         self._thread.start()
@@ -270,6 +273,7 @@ class TeleopRecorder:
 
     # ------------------------------------------------------------- loop
     def _run(self) -> None:
+        stop_evt = self._stop                 # this episode's event (start() made it before this thread)
         period = 1.0 / self._rate_hz          # not self.episode: stop() may already have cleared it
         if self.rear_cam is not None:
             try:
@@ -277,7 +281,7 @@ class TeleopRecorder:
             except Exception as exc:  # noqa: BLE001
                 log.warning("rear camera did not start: %s", exc)
         nxt = self.clock()
-        while not self._stop.is_set():
+        while not stop_evt.is_set():
             try:
                 self.record_step()
             except Exception as exc:  # noqa: BLE001 - never take the car down for a log
@@ -288,7 +292,7 @@ class TeleopRecorder:
             if delay < -period:                       # fell behind (slow SD card): don't burst
                 nxt = self.clock()
                 delay = 0
-            self._stop.wait(max(0.0, delay))
+            stop_evt.wait(max(0.0, delay))
 
     def record_step(self) -> bool:
         """Record one step now. Returns False if it was skipped (not manual, idle)."""
@@ -435,18 +439,22 @@ class TeleopRecorder:
         return rel, seq
 
     def _write_meta(self, ep: Episode | None = None, d: Path | None = None) -> None:
+        running = ep is None                           # an update of the running episode, not stop()'s final one
         with self.lock:
             ep = ep or self.episode
             d = d or self.dir
             if ep is None or d is None:
                 return
             data = json.dumps(asdict(ep), indent=2)
-        tmp = d / "episode.json.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())                       # the rename must never expose an empty file
-        os.replace(tmp, d / "episode.json")
+        with self._meta_lock:      # the loop (every 50 steps), erase_last and stop() can all write it
+            if running and self.episode is not ep:
+                return                                 # ended meanwhile: never overwrite the final result
+            tmp = d / "episode.json.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())                   # the rename must never expose an empty file
+            os.replace(tmp, d / "episode.json")
 
 
 def list_episodes(base_dir: Path | str = TELEOP_DIR) -> list[dict]:

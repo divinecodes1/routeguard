@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import argparse
 import hmac
+import io
+import ipaddress
 import logging
 import math
 import os
@@ -53,18 +55,52 @@ GRAY_READS = 12           # floor sensor reads per calibration sample...
 GRAY_READ_GAP = 0.04      # ...spread over ~0.5 s, so a car still being moved is caught
 MAX_BODY = 1 << 20        # 1 MiB: far above any real request, stops memory-exhaustion bodies
 SERVOS = ("steer", "pan", "tilt")
+PIN_MAX_TRIES = 5         # different wrong PINs from one client address...
+PIN_LOCKOUT_S = 60.0      # ...lock it out this long (a 4-digit PIN would otherwise fall in minutes)
+PIN_TRIES_WINDOW_S = 600.0
+# Host names no public DNS can hand out, so a DNS-rebinding page can never use them (see check_host)
+LOCAL_SUFFIXES = (".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain", ".localhost")
+
+
+def allowed_hosts_from_env() -> tuple[str, ...]:
+    """PICAR_OS_ALLOWED_HOSTS: extra host names (comma-separated) the app is opened by, or *."""
+    return tuple(h.strip().lower().rstrip(".") for h in os.environ.get("PICAR_OS_ALLOWED_HOSTS", "").split(",")
+                 if h.strip())
+
+
+def host_allowed(host: str, extra: tuple[str, ...] = ()) -> bool:
+    """True for IP addresses, single-label names (localhost, raspberrypi), local-only suffixes
+    (.local mDNS, .lan, .home.arpa ...) and the names in `extra`."""
+    if "*" in extra:
+        return True
+    try:
+        name = urlsplit("//" + host).hostname
+    except ValueError:
+        return False
+    if not name:
+        return False
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        pass
+    name = name.rstrip(".")
+    return "." not in name or name.endswith(LOCAL_SUFFIXES) or name in extra
 
 
 def create_app(brain: Brain, pin: str | None = None, hub: AgentHub | None = None,
                places: Places | None = None, listener: Listener | None = None,
                https_port: int | None = None, azure: AzureServices | None = None,
                scout: Scout | None = None, rear: Camera | None = None,
-               vla: VLAPilot | None = None, routeguard: RouteGuard | None = None) -> Flask:
+               vla: VLAPilot | None = None, routeguard: RouteGuard | None = None,
+               allowed_hosts: tuple[str, ...] = ()) -> Flask:
     app = Flask(__name__, static_folder=str(WEB_DIR), static_url_path="")
     app.config["MAX_CONTENT_LENGTH"] = MAX_BODY
     hw, cam, store = brain.hw, brain.cam, brain.store
     gps, mission, perception, speech = brain.gps, brain.mission, brain.perception, brain.speech
     floor_cal, floor_lock = FloorCalibration(), threading.Lock()
+    pin_tries: dict[str, dict] = {}         # client address -> {"tried": {wrong PINs}, "first": t, "until": t}
+    pin_lock = threading.Lock()
 
     def body() -> dict:
         data = request.get_json(silent=True)
@@ -128,6 +164,67 @@ def create_app(brain: Brain, pin: str | None = None, hub: AgentHub | None = None
             return False
 
     @app.before_request
+    def check_host():
+        """DNS rebinding: a web page on evil.example can re-point its own name at the car's IP and
+        then pass the same-origin checks below (Origin and Host both say evil.example). Only names
+        no public DNS can hand out are served; others are added with PICAR_OS_ALLOWED_HOSTS."""
+        if host_allowed(request.host, allowed_hosts):
+            return None
+        msg = f"unknown host name {request.host!r}: add it to PICAR_OS_ALLOWED_HOSTS or use the IP address"
+        return (jsonify(error=msg), 403) if request.path.startswith("/api/") else (msg, 403)
+
+    @app.before_request
+    def check_body_size():
+        """Werkzeug 2.2 (Debian bookworm) applies MAX_CONTENT_LENGTH to form posts only, not to
+        get_json(): enforce it here for every request, chunked uploads included."""
+        length = request.content_length
+        if length is not None and length > MAX_BODY:
+            return jsonify(error="request body too large"), 413
+        env = request.environ
+        if length is None and env.get("wsgi.input_terminated"):      # chunked: no length up front
+            buf, raw = io.BytesIO(), env["wsgi.input"]
+            while buf.tell() <= MAX_BODY:
+                chunk = raw.read(min(65536, MAX_BODY + 1 - buf.tell()))
+                if not chunk:
+                    break
+                buf.write(chunk)
+            if buf.tell() > MAX_BODY:
+                return jsonify(error="request body too large"), 413
+            # hand the body on as an ordinary sized one (request.stream is not read yet)
+            env["wsgi.input"], env["CONTENT_LENGTH"] = io.BytesIO(buf.getvalue()), str(buf.tell())
+            env.pop("wsgi.input_terminated", None)
+        return None
+
+    def pin_ok() -> tuple | None:
+        """None when the X-Pin header is right, else the error response. Five different wrong PINs
+        from one address lock it out for a minute (a repeated stale PIN is not a guess)."""
+        given, ip, now = request.headers.get("X-Pin", ""), request.remote_addr or "?", time.monotonic()
+        with pin_lock:
+            entry = pin_tries.get(ip)
+            if entry and now < entry["until"]:
+                wait = int(entry["until"] - now) + 1
+                return jsonify(error=f"Too many wrong PINs - try again in {wait} s"), 429, {"Retry-After": str(wait)}
+        if hmac.compare_digest(given.encode(), pin.encode()):
+            with pin_lock:
+                pin_tries.pop(ip, None)
+            return None
+        if not given:                       # the app asks for the PIN on this answer
+            return jsonify(error="PIN required"), 401
+        locked = False
+        with pin_lock:
+            for k in [k for k, e in pin_tries.items() if now >= e["until"] and now - e["first"] > PIN_TRIES_WINDOW_S]:
+                del pin_tries[k]            # forget old, unlocked entries: the dict stays small
+            entry = pin_tries.setdefault(ip, {"tried": set(), "first": now, "until": 0.0})
+            entry["tried"].add(given[:64])
+            if len(entry["tried"]) >= PIN_MAX_TRIES:
+                entry.update(tried=set(), first=now, until=now + PIN_LOCKOUT_S)
+                locked = True
+        if locked:
+            log.warning("%d wrong PINs from %s: locked out for %.0f s", PIN_MAX_TRIES, ip, PIN_LOCKOUT_S)
+            brain.event(f"{PIN_MAX_TRIES} wrong PINs from {ip} - locked out for {PIN_LOCKOUT_S:.0f} s", "warn")
+        return jsonify(error="wrong PIN"), 401
+
+    @app.before_request
     def check_request():
         """Guard every state-changing API call against cross-site requests (CSRF).
 
@@ -144,8 +241,12 @@ def create_app(brain: Brain, pin: str | None = None, hub: AgentHub | None = None
             return jsonify(error="cross-site request refused"), 403
         if not request.is_json:
             return jsonify(error="send a JSON body with Content-Type: application/json"), 415
-        if pin and not hmac.compare_digest(request.headers.get("X-Pin", "").encode(), pin.encode()):
-            return jsonify(error="PIN required"), 401
+        if pin:
+            # Stopping is always safe: anyone at the car's app can E-stop without the PIN
+            # (releasing it still needs the PIN). Garbage "on" reads as stop, like api_estop.
+            if request.path == "/api/estop" and request.method == "POST" and flag(body().get("on"), True):
+                return None
+            return pin_ok()
         return None
 
     @app.after_request
@@ -232,6 +333,7 @@ def create_app(brain: Brain, pin: str | None = None, hub: AgentHub | None = None
             speaking=bool(speech and speech.speaking.is_set()),
             events=[e for e in list(brain.events) if e["id"] > since],   # snapshot: the brain thread appends
             simulated=hw.simulated,
+            app_started=brain.started,      # event/agent ids restart with the app: the UI resyncs on change
         )
 
     @app.get("/api/system")
@@ -292,8 +394,8 @@ def create_app(brain: Brain, pin: str | None = None, hub: AgentHub | None = None
 
     @app.post("/api/compass")
     def api_compass():
-        heading = number(body().get("heading"), "heading", 0.0)
-        if gps:
+        heading = opt_number(body().get("heading"), "heading")
+        if gps and heading is not None:         # no reading is not "north"
             gps.update_compass(heading % 360)
         return jsonify(ok=True)
 
@@ -989,7 +1091,7 @@ def main(argv: list[str] | None = None) -> None:
     https_port = args.https_port if tls else None
     app = create_app(brain, pin=os.environ.get("PICAR_OS_PIN") or None, hub=hub, places=places,
                      listener=listener, https_port=https_port, azure=azure, scout=scout, rear=rear, vla=vla,
-                     routeguard=routeguard)
+                     routeguard=routeguard, allowed_hosts=allowed_hosts_from_env())
 
     def on_term(*_):
         raise SystemExit(0)

@@ -109,7 +109,7 @@ class Recorder:
         self._inf_t: list[float] = []
 
     def grab(self) -> Path:
-        req = self.cam.capture_request()
+        req = self.cam.capture_request(wait=5.0)     # a frozen camera ends the session (TimeoutError), never hangs it
         try:
             t = time.monotonic() - self.t0
             path = self.folder / frame_name(self.a.session, self.n, t)

@@ -18,6 +18,7 @@ model is chosen at start-up and a mission's SELF_CHECK waits for it.
 """
 from __future__ import annotations
 
+import atexit
 import json
 import logging
 import threading
@@ -41,6 +42,16 @@ IDLE_STOP_S = 5.0          # on-demand camera: stop streaming this long after th
 FRAME_STALE_S = 2.0        # a streaming camera's newest frame older than this is not handed out
 MAX_CAPTURE_FAILS = 6      # consecutive capture errors (~3 s) before the camera is closed and reopened
 REOPEN_S = 10.0            # wait between attempts to (re)open a missing or lost camera
+# Stall watchdog. On the car the front IMX500 stopped delivering frames for whole teleop episodes
+# with no error at all: the capture thread sat inside a picamera2 call forever. Captures now use a
+# bounded wait, and a separate watchdog thread abandons a capture thread that stopped producing
+# frames, releases the camera on a throwaway thread and reopens it, so nothing waits on the driver.
+CAPTURE_WAIT_S = 2.0       # longest single wait for a frame inside picamera2 (normal: 50-70 ms)
+STALL_S = 5.0              # streaming but no new frame for this long = stalled: reopen the camera
+FIRST_FRAME_S = 60.0       # an IMX500 uploads its network after (re)open (32-45 s): first frame may lag
+WATCH_S = 0.5              # watchdog check period
+CLOSE_WAIT_S = 2.0         # a stop/close stuck in the driver longer than this is abandoned
+OPEN_STUCK_S = 120.0       # an open that has not returned after this long is stuck in the driver
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -91,6 +102,31 @@ def pick_index(infos: list[dict], model: str | None) -> int | None:
     return None
 
 
+def _release(cam, name: str, wait: float) -> bool:
+    """Stop and close a Picamera2 on a throwaway thread, waiting at most `wait` s. A call stuck in the
+    driver is abandoned (returns False) instead of hanging the caller, e.g. the service shutdown."""
+    try:
+        atexit.unregister(cam.close)        # picamera2 closes itself at exit: a stuck one would hang exit
+    except Exception:  # noqa: BLE001
+        pass
+
+    def work() -> None:
+        for fn in (cam.stop, cam.close):    # separately, so a failing stop still closes
+            try:
+                fn()
+            except Exception:  # noqa: BLE001 - the device may already be gone
+                pass
+
+    t = threading.Thread(target=work, name=f"{name}-camera-release", daemon=True)
+    t.start()
+    t.join(wait)
+    if t.is_alive():
+        log.error("%s camera: stop/close is stuck in the camera driver; abandoned it (the device may stay "
+                  "busy until PiCar OS restarts)", name)
+        return False
+    return True
+
+
 def _placeholder(text: str, size=(640, 480)) -> bytes:
     img = np.zeros((size[1], size[0], 3), np.uint8)
     img[:] = (34, 26, 22)
@@ -131,6 +167,16 @@ class Camera:
         self._running = False
         self._thread: threading.Thread | None = None
         self._picam = None
+        self._wait_kw: dict = {}              # {"wait": CAPTURE_WAIT_S} for a real Picamera2 (set in _open)
+        # stall watchdog: a capture thread belongs to one generation; bumping it abandons that thread
+        self._gen = 0
+        self._life = threading.Lock()         # generation changes and the available flag go together
+        self._halt = threading.Event()
+        self._watcher: threading.Thread | None = None
+        self._opened_t = 0.0                  # monotonic time of the last successful open
+        self._opening_t = 0.0                 # monotonic start of an open in progress (0 = none)
+        self.stalled = False                  # True from a detected stall until frames flow again
+        self.stalls = 0                       # stalls detected since start
         self.viewers = 0
         self._viewers_lock = threading.Lock()
         # on-sensor AI (IMX500): detections arrive in each frame's metadata
@@ -158,27 +204,32 @@ class Camera:
     # --------------------------------------------------------------- lifecycle
     def start(self) -> None:
         self._running = True
-        self._thread = threading.Thread(target=self._run, name="camera", daemon=True)
+        self._halt.clear()
+        self._thread = threading.Thread(target=self._run, args=(self._gen,), name="camera", daemon=True)
         self._thread.start()
+        if not self.simulate:
+            self._watcher = threading.Thread(target=self._watch, name=f"{self.name}-camera-watchdog", daemon=True)
+            self._watcher.start()
 
     def stop(self) -> None:
+        """Stop capturing and release the camera; returns within a few seconds even if the driver hangs."""
         self._running = False
-        if self._thread:
-            self._thread.join(timeout=2)
+        self._halt.set()
+        with self._life:
+            self._gen += 1                    # a capture thread stuck in the driver can no longer touch state
+        for t in (self._thread, self._watcher):
+            if t is not None and t is not threading.current_thread():
+                t.join(timeout=1.0)           # a healthy loop exits within one CAPTURE_WAIT_S anyway
         self._close()
 
-    def _close(self) -> None:
-        """Release the camera (stop and close are attempted separately, so a failing stop still closes)."""
+    def _close(self, wait: float | None = None) -> bool:
+        """Release the camera without ever blocking longer than CLOSE_WAIT_S (see _release)."""
         cam, self._picam = self._picam, None
         self._streaming = False
         self.fps_measured = 0.0
         if cam is None:
-            return
-        for fn in (cam.stop, cam.close):
-            try:
-                fn()
-            except Exception:  # noqa: BLE001 - the device may already be gone
-                pass
+            return True
+        return _release(cam, self.name, CLOSE_WAIT_S if wait is None else wait)
 
     def _open(self) -> None:
         from libcamera import Transform
@@ -206,6 +257,7 @@ class Camera:
                 pass
             raise
         self._picam = cam
+        self._wait_kw = {"wait": CAPTURE_WAIT_S}   # picamera2 raises TimeoutError instead of waiting forever
         if not self.on_demand:
             self._start_stream()
         log.info("%s camera: %s (camera %d)", self.name, infos[index].get("Model"), index)
@@ -282,14 +334,15 @@ class Camera:
             self._ai_n, self._ai_t0 = 0, self.ai_t
 
     def _capture(self) -> np.ndarray:
+        cam = self._picam
         if self.imx500 is None:
-            return self._picam.capture_array("main")
-        req = self._picam.capture_request()
-        try:
-            frame = req.make_array("main")
-            metadata = req.get_metadata()
-        finally:
-            req.release()
+            return cam.capture_array("main", **self._wait_kw)
+        # capture_arrays copies frame and metadata and releases the request inside picamera2: a capture
+        # that timed out (or was abandoned) can never leak a request buffer and starve the camera
+        arrays, metadata = cam.capture_arrays(["main"], **self._wait_kw)
+        frame = arrays[0]
+        if self._picam is not cam:
+            return frame                      # abandoned by the watchdog meanwhile: _run discards it
         try:
             self._parse_ai(metadata)
         except Exception as exc:  # noqa: BLE001 - never lose video because of the AI
@@ -330,33 +383,45 @@ class Camera:
             log.warning("%s camera: could not set white balance: %s", self.name, exc)
             self._wb_applied = gains
 
-    def _try_open(self) -> bool:
+    def _try_open(self, gen: int | None = None) -> bool:
+        self._opening_t = time.monotonic()
         try:
             self._open()
         except Exception as exc:  # noqa: BLE001
-            self.error = str(exc)
+            msg = f"stalled; reopen failed: {exc}" if self.stalled else str(exc)
+            if msg != self.error:             # a camera that stays missing is not logged every REOPEN_S
+                log.warning("%s camera unavailable: %s", self.name, exc)
+            self.error = msg
             self._close()
-            log.warning("%s camera unavailable: %s", self.name, exc)
             return False
-        self.available, self.error = True, None
-        return True
+        finally:
+            self._opening_t = 0.0
+        with self._life:
+            current = self._running and (gen is None or gen == self._gen)
+            if current:
+                self.available, self.error = True, None
+                self._opened_t = time.monotonic()
+        if not current:                       # stopped during a long open (IMX500 network upload)
+            self._close()
+        return current
 
-    def _run(self) -> None:
+    def _run(self, gen: int | None = None) -> None:
+        gen = self._gen if gen is None else gen
         if not self.simulate:
-            self._try_open()
+            self._try_open(gen)
         what = "camera" if self.name == "front" else f"{self.name} camera"
         if not self.available:
             self._publish_jpeg(_placeholder(f"Simulation - no {what}" if self.simulate else f"No {what}", self.size))
 
         frames, t0 = 0, time.monotonic()
         fails, retry_t = 0, time.monotonic() + REOPEN_S
-        while self._running:
+        while self._running and gen == self._gen:     # a new generation means this thread was abandoned
             if not self.available:
                 # a camera that was missing at boot or lost while driving (loose ribbon cable,
                 # libcamera error) is reopened periodically instead of staying dark until a restart
                 if not self.simulate and time.monotonic() >= retry_t:
                     retry_t = time.monotonic() + REOPEN_S
-                    if self._try_open():
+                    if self._try_open(gen):
                         log.info("%s camera reconnected", self.name)
                         fails = 0
                         continue
@@ -372,23 +437,35 @@ class Camera:
                 frame = self._capture()
                 if frame is None:
                     raise RuntimeError("camera returned no frame")
+            except TimeoutError:
+                continue                      # no frame within CAPTURE_WAIT_S: the watchdog judges stalls
             except Exception as exc:  # noqa: BLE001
+                if gen != self._gen:
+                    break                     # abandoned: the replacement thread owns the camera state
                 self.error = str(exc)
                 fails += 1
                 log.error("%s capture failed (%d): %s", self.name, fails, exc)
                 if fails >= MAX_CAPTURE_FAILS:
+                    with self._life:
+                        if gen != self._gen:
+                            break
+                        self.available = False
                     log.error("%s camera lost; closing it and retrying every %.0f s", self.name, REOPEN_S)
-                    self.available = False
                     self._close()
                     self._publish_jpeg(_placeholder(f"{what.capitalize()} lost - reconnecting", self.size))
                     fails, retry_t = 0, time.monotonic() + REOPEN_S
                 else:
                     time.sleep(0.5)
                 continue
+            if gen != self._gen:
+                break                         # came back from the driver after being abandoned: discard
             fails = 0
             self._frame = frame
             self._frame_t = time.monotonic()
             self._frame_seq += 1
+            if self.stalled:
+                self.stalled = False
+                log.warning("%s camera delivers frames again after a stall", self.name)
             if self.viewers > 0:          # JPEG encoding is the costly part - only when watched
                 ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, self.quality])
                 if ok:
@@ -399,6 +476,57 @@ class Camera:
             if time.monotonic() - t0 >= 2:
                 self.fps_measured = round(frames / (time.monotonic() - t0), 1)
                 frames, t0 = 0, time.monotonic()
+
+    # ---- stall watchdog
+    def _watch(self) -> None:
+        """Detect a camera that should be streaming but has delivered no frame for STALL_S (a capture
+        stuck in the driver raises nothing), flag it and recover. An on-demand camera that is idle on
+        purpose is not watched; its clock starts when it is wanted again."""
+        since: float | None = None            # when this stretch of "should be streaming" began
+        stuck_open_flagged = False
+        while not self._halt.wait(WATCH_S):
+            now = time.monotonic()
+            opening = self._opening_t
+            if opening and now - opening > OPEN_STUCK_S:
+                if not stuck_open_flagged:
+                    stuck_open_flagged = True
+                    self.error = (f"camera open has not returned for {now - opening:.0f} s - stuck in the "
+                                  "camera driver; restart PiCar OS (or reboot) to recover")
+                    log.error("%s camera: %s", self.name, self.error)
+            else:
+                stuck_open_flagged = False
+            if not (self.available and self._wanted()):
+                since = None
+                continue
+            if since is None:
+                since = now
+            start = max(since, self._opened_t)
+            # the IMX500 uploads its network after an open: allow its first frame more time
+            limit = FIRST_FRAME_S if self.imx500 is not None and self._frame_t < start else STALL_S
+            age = now - max(self._frame_t, start)
+            if age > limit:
+                self._recover_stall(now - self._frame_t if self._frame_t else age)
+                since = None
+
+    def _recover_stall(self, age: float) -> None:
+        """Abandon the stuck capture thread, release the camera without waiting on the driver, reopen."""
+        with self._life:
+            if not self._running or not self.available:
+                return
+            self._gen += 1
+            gen = self._gen
+            self.available = False
+            self.stalled = True
+            self.stalls += 1
+            self.error = f"stalled: no new frame for {age:.0f} s (capture stuck in the camera driver) - reopening"
+        log.error("%s camera %s", self.name, self.error)
+        what = "Camera" if self.name == "front" else f"{self.name.capitalize()} camera"
+        self._publish_jpeg(_placeholder(f"{what} stalled - reconnecting", self.size))
+        self._close()
+        if not self._running:
+            return
+        self._thread = threading.Thread(target=self._run, args=(gen,), name="camera", daemon=True)
+        self._thread.start()
 
     def _publish_jpeg(self, data: bytes) -> None:
         with self._cond:
@@ -441,6 +569,8 @@ class Camera:
             return False                      # no live capture yet (simulation / frame set directly)
         if not self.available:
             return True
+        if self.on_demand and not self._wanted():
+            return False                      # idle on purpose (nobody watching): old, not frozen
         return time.monotonic() - self._frame_t > FRAME_STALE_S
 
     def snapshot(self) -> np.ndarray | None:
@@ -455,6 +585,7 @@ class Camera:
         age = self.frame_age()
         return {"available": self.available, "fps": self.fps_measured, "error": self.error,
                 "frame_age": round(age, 2) if age is not None else None, "stale": self._stale(),
+                "stalled": self.stalled, "stalls": self.stalls,
                 "ai": {"model": Path(self.ai_model).stem if self.ai_model else None, "ok": self.ai_ok,
                        "hz": self.ai_hz, "error": self.ai_error, "top": self.ai_top,
                        "source": self.ai_source, "kind": self.ai_kind, "version": self.detector_version,

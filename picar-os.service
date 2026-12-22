@@ -23,6 +23,12 @@ Environment=PYTHONUNBUFFERED=1
 # value; `sudo systemctl edit picar-os` keeps it out of this file (note that local
 # users can still read it with `systemctl show`).
 # Environment=PICAR_OS_PIN=<your-pin>
+# Use 6+ digits: 5 different wrong PINs lock a client out for 60 s. Stopping (E-stop on)
+# never needs the PIN; releasing it does.
+# The app answers only to IP addresses, single-label names (raspberrypi) and local names
+# (*.local, *.lan, *.home.arpa ...) - a guard against DNS rebinding. Opening it by another
+# name (dynamic DNS, *.fritz.box, a reverse proxy) needs that name listed here (* = any):
+# Environment=PICAR_OS_ALLOWED_HOSTS=picar.fritz.box
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=15

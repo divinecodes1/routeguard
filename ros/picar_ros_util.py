@@ -23,7 +23,10 @@ def clamp(v: float, lo: float, hi: float) -> float:
 def twist_to_drive(v: float, omega: float, max_speed_mps: float, max_speed_pct: float,
                    wheelbase: float) -> tuple[float, float]:
     """geometry_msgs/Twist (m/s, rad/s) -> /api/drive {speed, steer} in -1..1."""
-    if not all(map(math.isfinite, (v, omega))):
+    # a bad parameter or setting (0, negative, NaN) must mean "stop", never full speed: clamp()
+    # turns NaN into +1
+    if not all(map(math.isfinite, (v, omega, max_speed_mps, max_speed_pct, wheelbase))) \
+            or max_speed_mps <= 0 or wheelbase <= 0:
         return 0.0, 0.0
     speed_pct = v / max_speed_mps * 100.0
     speed = clamp(speed_pct / max(max_speed_pct, 1.0), -1.0, 1.0)

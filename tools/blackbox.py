@@ -45,7 +45,9 @@ STATE_URL = "http://127.0.0.1:{port}/api/state"
 KERNEL_PAT = re.compile(r"under-?voltage|voltage|brcmfmac|wlan0|i2c|oom|out of memory|throttl|thermal|"
                         r"reset|watchdog|hung task|blocked for more than|segfault|killed process", re.I)
 APP_PAT = re.compile(r"ERROR|CRITICAL|Traceback|Exception|Error:|WARNING|Hardware error|killed|Main process exited", re.I)
-KEEP_LOGS = 30          # newest log files kept; older ones are deleted at start (~45 MB/day each at 1 Hz)
+KEEP_LOGS = 30          # newest log files kept; older ones are deleted at start and on rotation
+MAX_LOG_BYTES = 20 * 1024 * 1024   # start a new file past this (~10 h at 1 Hz): bounds the total at ~600 MB
+FOLLOW_RETRY_S = 5.0    # restart a journalctl follower that exited (journald restart, rotation)
 THROTTLE_BITS = {0: "UNDERVOLTAGE_NOW", 1: "FREQ_CAPPED_NOW", 2: "THROTTLED_NOW", 3: "TEMP_LIMIT_NOW",
                  16: "undervoltage_since_boot", 17: "freq_capped_since_boot", 18: "throttled_since_boot",
                  19: "temp_limit_since_boot"}
@@ -167,24 +169,47 @@ def app_state(port: int) -> dict:
 
 # ------------------------------------------------------------------ recorder
 class Recorder:
-    def __init__(self, out_dir: Path, port: int, quiet: bool, keep: int = KEEP_LOGS) -> None:
+    def __init__(self, out_dir: Path, port: int, quiet: bool, keep: int = KEEP_LOGS,
+                 max_bytes: int = MAX_LOG_BYTES) -> None:
         out_dir.mkdir(parents=True, exist_ok=True)
-        prune(out_dir, keep - 1)                # leave room for the new file: the SD card must not fill up
+        self.out_dir, self.keep, self.max_bytes = out_dir, keep, max_bytes
         self.boot = boot_id()
-        self.path = out_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-boot{self.boot}.jsonl"
-        self.f = open(self.path, "a", encoding="utf-8")
+        self.f = None
+        self._open_new()
         self.port, self.quiet = port, quiet
         self.lock = threading.Lock()
         self.gw = gateway_ip()
         self.write_errors = 0
 
-    def write(self, rec: dict) -> None:
+    def _open_new(self) -> None:
+        """Start a new log file. Before: delete all but the keep-1 newest, so the SD card cannot fill up
+        (prune only at start was not enough: the service runs for days and one file grew without limit)."""
+        prune(self.out_dir, self.keep - 1)
+        name = f"{time.strftime('%Y%m%d-%H%M%S')}-boot{self.boot}"
+        path, n = self.out_dir / f"{name}.jsonl", 1
+        while path.exists():                    # a rotation within the same second
+            n += 1
+            path = self.out_dir / f"{name}-{n}.jsonl"
+        old, self.path = self.f, path
+        self.f = open(self.path, "a", encoding="utf-8")
+        if old is not None:
+            try:
+                old.close()
+            except OSError:
+                pass
+
+    def write(self, rec: dict, sync: bool = True) -> None:
+        """sync=False (journal lines) only flushes: the next 1 Hz sample's fsync persists them too, so a
+        burst of app log lines cannot turn into a burst of SD-card fsyncs."""
         line = json.dumps(rec, separators=(",", ":"), default=str)
         with self.lock:
             try:
+                if self.f.tell() >= self.max_bytes:
+                    self._open_new()
                 self.f.write(line + "\n")
                 self.f.flush()
-                os.fsync(self.f.fileno())      # survives a power cut / reset right after this line
+                if sync:
+                    os.fsync(self.f.fileno())  # survives a power cut / reset right after this line
             except (OSError, ValueError) as exc:   # disk full / SD error: keep running, try again next second
                 self.write_errors += 1
                 if self.write_errors in (1, 10, 100) or self.write_errors % 1000 == 0:
@@ -194,13 +219,18 @@ class Recorder:
         """Copy interesting lines from a journal stream (kernel or PiCar OS) into the log."""
         if not shutil.which(cmd[0]):
             return
-        try:
-            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-        except OSError:
-            return
-        for line in p.stdout:
-            if pattern.search(line):
-                self.write({"t": round(time.time(), 2), "boot": self.boot, "kind": kind, "line": line.strip()[:400]})
+        while True:                             # journalctl can exit (journald restarted): follow again
+            try:
+                p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                     errors="replace")
+            except OSError:
+                return
+            for line in p.stdout:
+                if pattern.search(line):
+                    self.write({"t": round(time.time(), 2), "boot": self.boot, "kind": kind,
+                                "line": line.strip()[:400]}, sync=False)
+            p.wait()
+            time.sleep(FOLLOW_RETRY_S)
 
     def loop(self) -> None:
         threading.Thread(target=self.follow, args=("kernel", ["journalctl", "-k", "-f", "-n", "0", "-o", "short-iso"],

@@ -123,10 +123,9 @@ def parse_nmea(line: str) -> dict | None:
     calc = 0
     for ch in body:
         calc ^= ord(ch)
-    try:
-        if int(checksum[:2], 16) != calc:
-            return None
-    except ValueError:
+    cs = checksum[:2]
+    # exactly two hex digits: int() alone would also take "+5", " 5" or a lone "5" from a garbled line
+    if len(cs) != 2 or any(c not in "0123456789abcdefABCDEF" for c in cs) or int(cs, 16) != calc:
         return None
     f = body.split(",")
     kind = f[0][2:]

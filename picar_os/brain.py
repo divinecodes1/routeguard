@@ -44,6 +44,7 @@ MOTOR_TEST_MAX = 2.0       # s, longest calibration motor test
 PEDESTRIAN_REARM = 1.0     # s a person must be gone before a new "yielding" event
 SONAR_FAULT_MANUAL_CAP = 30.0   # % forward speed limit in manual while the sonar is down
 NO_DETECTOR_CAP = 20.0     # % autopilot speed limit while the object detector is down
+CAMERA_STALE = 2.0         # s without a new front-camera frame = frozen/lost (same as camera.FRAME_STALE_S)
 ESTOP_ALLOWED_MODES = ("manual", "charge", "calibrate")
 
 
@@ -93,6 +94,7 @@ class Brain:
         self._stop_sign_ignore_until = 0.0
         self._pedestrian_seen = float("-inf")   # last tick a person made us yield
         self._sonar_ok = True
+        self._camera_ok = True
         self._detector_warned = False
         self.intervention: dict | None = None      # {layer, reason, t}
         self.interventions: collections.deque[dict] = collections.deque(maxlen=20)
@@ -184,6 +186,9 @@ class Brain:
             except Exception:  # noqa: BLE001 - finish the switch: the loop stops the motors on its own errors
                 log.exception("motor stop failed during mode change")
             self.manual_speed = self.manual_steer = 0.0
+            # a stuck back-out belongs to the old mode: switching to Manual (or a battery/E-stop
+            # forced switch) must stop the car, not keep reversing blind for up to a second
+            self._stuck_until, self._fwd_since = 0.0, None
             self.mode = self.modes[name]
             self.mode.enter(time.monotonic())
             if self.perception:
@@ -291,6 +296,8 @@ class Brain:
         distance is kept and extrapolated with the closing speed instead of
         reporting a clear road.
         """
+        if raw is not None and not math.isfinite(raw):
+            raw = None          # NaN compares False with every gap: it would switch the collision guard off
         if raw is None and self._last_dist is not None:
             last, t = self._last_dist
             if last < ECHO_HOLD_RANGE and now - t < ECHO_HOLD:
@@ -350,9 +357,16 @@ class Brain:
             self.event(msg, "warn" if p.thermal != "ok" else "info")
         sonar_ok = bool(getattr(self.hw, "sonar_ok", True))
         detector_ok = bool(getattr(p, "detector_healthy", True)) if p else True
-        target = p.target if p and p.target_mode else None
+        # fresh results only: after a camera freeze the last target/lane would be followed forever
+        target = (p.fresh_target() if hasattr(p, "fresh_target") else p.target) \
+            if p and p.target_mode else None
         objects = p.fresh_objects() if p else []
-        lane = p.lane if p else None
+        lane = (p.fresh_lane() if hasattr(p, "fresh_lane") else p.lane) if p else None
+        frame_age = getattr(self.cam, "frame_age", None)
+        age = frame_age() if callable(frame_age) else None
+        # age None: no camera / nothing captured yet; `stalled` is set by the camera's own watchdog
+        camera_ok = not (isinstance(age, (int, float)) and age > CAMERA_STALE) \
+            and getattr(self.cam, "stalled", False) is not True
         fix = self.gps.current() if self.gps else None
         heading = self.gps.heading()[0] if self.gps else None
 
@@ -394,6 +408,20 @@ class Brain:
             elif detector_ok and self._detector_warned:
                 self._detector_warned = False
                 self.event("Object detector working again - traffic rules restored.")
+
+            # ---------------- 2a. frozen camera ----------------------------
+            # The front camera can freeze without an error. That blinds the detector and the
+            # stuck guard (which then never fires), so autopilots crawl as without a detector.
+            if camera_ok != self._camera_ok:
+                self._camera_ok = camera_ok
+                if camera_ok:
+                    self.event("Front camera delivering frames again.")
+                else:
+                    self.event("Front camera stopped delivering frames - autopilot speed limited.", "warn")
+            if not camera_ok and mode.autonomous and cmd.speed > NO_DETECTOR_CAP:
+                cmd.speed = NO_DETECTOR_CAP
+                status = "camera frozen - driving slowly"
+                self._intervene("sensor", "front camera delivers no new frames - speed limited", now)
 
             # ---------------- 3. collision guard ---------------------------
             # The hard stopping-distance stop applies to every mode (the
@@ -495,6 +523,7 @@ class Brain:
             "distance": round(distance, 1) if distance is not None else None,
             "closing_speed": round(self.closing_speed, 1),
             "sonar_ok": sonar_ok,
+            "camera_ok": camera_ok,
             "stopping_distance": round(stopping_distance(cfg, max(cmd.speed, 0)), 1),
             "grayscale": gray,
             "line": line,

@@ -15,7 +15,8 @@ set -euo pipefail
 OS=picar-os
 ROS=picar-ros-bridge
 
-installed() { systemctl list-unit-files "$1.service" --no-legend 2>/dev/null | grep -q "^$1.service"; }
+# grep without -q reads all input: with pipefail an early grep exit could SIGPIPE systemctl and read as "not installed"
+installed() { systemctl list-unit-files "$1.service" --no-legend 2>/dev/null | grep "^$1.service" >/dev/null; }
 
 usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 

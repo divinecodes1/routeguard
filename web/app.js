@@ -312,10 +312,21 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
+/* PiCar OS restarted (service restart, fail-safe): its event and agent-log ids start again at 1,
+   so the old "since" values would hide every new event and reply until the page is reloaded. */
+function appRestarted() {
+  state.eventsSince = 0; state.agentSince = 0;
+  Promise.all([api("/api/info"), api("/api/settings")]).then(([info, settings]) => {
+    state.info = info; state.settings = settings; renderModes(); syncSettingInputs();
+  }).catch(() => { /* next poll */ });
+}
+
 async function poll() {
   try {
     const st = await api("/api/state?events_since=" + state.eventsSince, undefined, undefined, 5000);
     state.online = true;
+    if (state.started && st.app_started && st.app_started !== state.started) appRestarted();
+    state.started = st.app_started;
     renderState(st);
   } catch (_) {
     state.online = false;
@@ -773,6 +784,8 @@ const MapView = (() => {
     map = L.map("map", { zoomControl: false, attributionControl: true }).setView(start, g?.fix ? 19 : 3);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 21, maxNativeZoom: 19, attribution: "© OpenStreetMap contributors",
+      // the page's Referrer-Policy: same-origin sends no Referer, and OSM blocks (403) referer-less tiles
+      referrerPolicy: "strict-origin-when-cross-origin",
     }).addTo(map);
     L.control.zoom({ position: "topright" }).addTo(map);
     track = L.polyline([], { color: "#22d3ee", weight: 3, opacity: 0.7 }).addTo(map);
@@ -784,7 +797,7 @@ const MapView = (() => {
       toast("Waypoint added");
     }));
     map.on("dragstart", () => (followCar = false));
-    loadPlaces();
+    loadPlaces().catch(() => {});
     setTimeout(() => map.invalidateSize(), 50);
   }
 
@@ -811,7 +824,7 @@ const MapView = (() => {
     wpLayer.clearLayers();
     wps.forEach((w, i) => L.marker([w.lat, w.lon], {
       icon: L.divIcon({ className: "", iconSize: [26, 26], iconAnchor: [13, 13], html: `<div class="wp-marker">${i + 1}</div>` }),
-    }).bindTooltip(w.name).addTo(wpLayer));
+    }).bindTooltip(esc(w.name)).addTo(wpLayer));   // Leaflet sets tooltip strings as HTML
     const cur = wps.slice(st.mission?.index || 0);
     line.setLatLngs(g?.fix && cur.length ? [[g.lat, g.lon], ...cur.map((w) => [w.lat, w.lon])] : []);
     if (Date.now() - lastTrack > 3000) {
@@ -852,19 +865,19 @@ const MapView = (() => {
     if (placeLayer) {
       placeLayer.clearLayers();
       places.forEach((p) => L.marker([p.lat, p.lon], { icon: L.divIcon({ className: "", iconSize: [14, 14], html: '<div class="place-marker"></div>' }) })
-        .bindTooltip(p.name, { permanent: false }).addTo(placeLayer));
+        .bindTooltip(esc(p.name), { permanent: false }).addTo(placeLayer));
     }
   }
   $("#place-list").onclick = guard(async (e) => {
     const go = e.target.closest("[data-go]"), del = e.target.closest("[data-del]");
     if (go) { await post("/api/agent/message", { text: `Navigate to ${go.dataset.go}`, source: "chat" }); toast("Asked PiCar to drive to " + go.dataset.go); }
-    if (del) { await api("/api/places", { name: del.dataset.del }, "DELETE"); loadPlaces(); }
+    if (del) { await api("/api/places", { name: del.dataset.del }, "DELETE"); await loadPlaces(); }
   });
   $("#place-save").onclick = guard(async () => {
     const name = prompt("Name this spot (e.g. home)");
     if (!name) return;
     await post("/api/places", { name });
-    toast("Saved " + name); loadPlaces();
+    toast("Saved " + name); await loadPlaces();
   });
   $("#mission-start").onclick = guard(async () => { await post("/api/mission", { action: "start" }); followCar = true; });
   $("#mission-stop").onclick = guard(() => post("/api/mission", { action: "stop" }));

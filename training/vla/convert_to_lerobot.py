@@ -224,7 +224,7 @@ def qa(src: Path, task_map: dict[str, str] | None = None) -> dict:
         results[meta.get("result") or "unfinished"] += 1
         if not meta.get("result"):
             unfinished.append(d.name)
-        seconds += float(meta.get("duration_s") or 0.0)
+        seconds += _num(meta.get("duration_s"))      # a hand-edited / torn value must not abort the QA
         total += len(steps)
         interv += sum(1 for s in steps if s.get("intervention"))
         stale = sum(1 for s in steps if not s.get("front"))
@@ -346,7 +346,8 @@ def main() -> None:
         print(json.dumps(qa(a.src, tmap), indent=2))
     else:
         cams = [x.strip() for x in a.cameras.split(",") if x.strip() and not (a.no_rear and x.strip() == "rear")]
-        convert(a.src, a.out, a.repo_id, set(a.results.split(",")), a.drop_intervened, cams, tmap)
+        results = {x.strip() for x in a.results.split(",") if x.strip()}   # "success, failure" works too
+        convert(a.src, a.out, a.repo_id, results, a.drop_intervened, cams, tmap)
 
 
 if __name__ == "__main__":

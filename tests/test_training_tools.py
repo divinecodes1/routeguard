@@ -139,7 +139,7 @@ def test_thin_moves_frames_and_labels(tmp_path):
 # ---------------------------------------------------------------- yaml / calib
 def test_yaml_class_order_matches_contract(dataset):
     assert dt.main(["yaml", "--root", str(dataset), "--path", "/data/rg"]) == 0
-    import yaml
+    yaml = pytest.importorskip("yaml")   # workstation dependency (training/requirements.txt), not on the Pi
     y = yaml.safe_load((dataset / "routeguard.yaml").read_text())
     assert y["path"] == "/data/rg" and y["nc"] == len(CLASSES)
     assert [y["names"][i] for i in range(len(CLASSES))] == list(CLASSES)
@@ -151,7 +151,7 @@ def test_calib_samples_train_only(dataset):
     assert dt.main(["calib", "--root", str(dataset), "--n", "20"]) == 0
     calib = set(map(str, read_manifest(dataset / "calib.txt")))
     assert len(calib) == 20 and calib <= set(map(str, read_manifest(dataset / "train.txt")))
-    import yaml
+    yaml = pytest.importorskip("yaml")   # workstation dependency (training/requirements.txt), not on the Pi
     y = yaml.safe_load((dataset / "calib.yaml").read_text())
     assert y["val"] == "calib.txt" and y["train"] == "calib.txt"
 

@@ -307,9 +307,11 @@ class PicarBridge(Node):
             return
         self._settings_t = time.monotonic()
         try:
-            self.max_speed_pct = float(self.http.get(self.base + "/api/settings", timeout=1.0).json()["max_speed"])
-        except (requests.RequestException, ValueError, KeyError):
-            pass
+            pct = float(self.http.get(self.base + "/api/settings", timeout=1.0).json()["max_speed"])
+        except (requests.RequestException, ValueError, KeyError, TypeError):
+            return
+        if math.isfinite(pct) and pct > 0:          # keep the last good value otherwise
+            self.max_speed_pct = pct
 
     # ------------------------------------------------------------- camera
     def image_loop(self) -> None:

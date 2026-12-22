@@ -253,7 +253,8 @@ class SettingsAtomicTests(TmpStoreMixin, unittest.TestCase):
 # =========================================================================
 class SpeechVoiceTests(TmpStoreMixin, unittest.TestCase):
     def setUp(self):
-        self.store = self.make_store(voice="espeak")   # espeak: the worker doesn't preload Piper
+        # espeak: the worker doesn't preload Piper. voice_enabled: the master switch (off by default)
+        self.store = self.make_store(voice="espeak", voice_enabled=True)
 
     def test_voice_override_reaches_speak_and_listeners_get_text(self):
         sp = Speech(self.store)
