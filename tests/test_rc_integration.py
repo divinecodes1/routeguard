@@ -1,6 +1,7 @@
 """Release 1.0.0 cross-area regressions: shutdown stops the car first (and a hung shutdown still stops
 it), camera health in /api/state and the app, one shared frozen-camera rule for perception, brain and
-RouteGuard, stall events, the .fritz.box host name and the version marker.
+RouteGuard, stall events, the .fritz.box host name, the version marker and --simulate keeping off the
+serial ports.
 
 Hardware-free: simulated hardware, stub cameras and the Flask test client.
 """
@@ -13,6 +14,8 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -292,3 +295,18 @@ def test_self_check_fails_while_the_front_camera_is_stalled(tmp_path):
         rg.mode.step(Sensors(clock["t"], None, [1500, 300, 1500], [0, 1, 0], False), store.s)
     assert rg.mission.state.value == "FAULT"
     assert "self_check_failed:camera" in (rg.mission.reason or "")
+
+
+# ================================================================== --simulate leaves serial ports alone
+def test_simulated_auto_gps_never_opens_serial_ports(tmp_path):
+    serial = pytest.importorskip("serial")
+    store = SettingsStore(tmp_path / "settings.json")
+    store.update({"gps_source": "auto"})
+    gps = GpsService(store, simulate=True)
+    gps._running = True
+    with mock.patch.object(serial, "Serial") as opened, \
+            mock.patch.object(gps, "_candidate_ports", return_value=["/dev/ttyAMA0"]), \
+            mock.patch("picar_os.gps.time.sleep", side_effect=lambda _s: setattr(gps, "_running", False)):
+        gps._serial_loop()
+    opened.assert_not_called()
+    assert gps.source == "sim"

@@ -66,6 +66,8 @@ as `version` by `GET /api/state` and `GET /api/info`. Earlier internal builds ca
 - GPS sentences need exactly two hexadecimal checksum digits; garbled lines are dropped.
 - ROS 2 bridge: a zero, negative or NaN speed / wheelbase parameter or speed setting means "stop", never
   full speed.
+- `--simulate` with `gps_source = auto` uses the simulated GPS without probing the serial ports, so a
+  simulation started next to the running service cannot interfere with the car's GPS.
 
 **Cameras and data**
 - Camera captures wait at most 2 s; a capture stuck inside the camera driver is abandoned and the camera

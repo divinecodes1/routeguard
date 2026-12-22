@@ -239,7 +239,10 @@ class GpsService:
             self.serial_status = "pyserial not installed"
             return
         while self._running:
-            if self.store.s.gps_source not in ("auto", "serial"):
+            src = self.store.s.gps_source
+            # --simulate with "auto" drives the simulated GPS (see source): don't open the serial ports,
+            # which the car's own PiCar OS service may be reading at the same time
+            if src not in ("auto", "serial") or (self.simulate and src == "auto"):
                 time.sleep(2)
                 continue
             for port in self._candidate_ports():

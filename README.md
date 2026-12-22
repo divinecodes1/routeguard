@@ -1,4 +1,6 @@
-# PiCar OS 3
+# PiCar OS
+
+**Version 1.0.0** - first production release. Changes and known limitations: [CHANGELOG.md](CHANGELOG.md).
 
 An autonomous-driving stack, AI agent and phone app for the **SunFounder PiCar-X v2.0** on a Raspberry Pi 5.
 You can talk to the car, see what it perceives, give it a GPS destination, and watch it explain its decisions.
@@ -16,7 +18,7 @@ You can talk to the car, see what it perceives, give it a GPS destination, and w
 │     traffic rules → collision guard (RSS-style stopping distance + TTC) → edge → E-STOP   │
 │ Perception ── SSD-MobileNet objects · lane line · face/colour target · thermal governor   │
 │ Sensors ── camera · ultrasonic thread · grayscale · battery · GPS (phone/USB/sim)         │
-│ Voice ── "hey car" wake word (Vosk, offline) · Piper neural TTS · espeak fallback         │
+│ Voice ── push-to-talk (Vosk, offline; wake word opt-in) · Piper neural TTS · espeak       │
 └───────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -25,11 +27,20 @@ Course project built on this stack (ASE-M-2, Winter Term 2026/27): RouteGuard, s
 
 ## Quick start
 
+**Requirements:** a PiCar-X v2.0 on a Raspberry Pi 5 with Raspberry Pi OS Bookworm (64-bit, Python 3.11) and
+SunFounder's robot-hat / picar-x / vilib installed as in the PiCar-X docs; the project in
+`/home/pi/Documents/project` (the service files use that path). The remaining Python packages:
+
 ```bash
 cd ~/Documents/project
+pip3 install --user --break-system-packages -r requirements.txt   # bounds match the tested set: normally a no-op
 ./run.sh                 # real car
 ./run.sh --simulate      # no hardware: simulated sensors and GPS, the full UI
 ```
+
+**Update:** `git pull`, then `./install_service.sh` (re-installs the unit files and restarts the service).
+Check the version in Garage › System or with `curl -s http://127.0.0.1:8080/api/info`. After updating,
+work through [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) before relying on the car.
 
 On your phone (same Wi-Fi as the Pi), open:
 
@@ -59,7 +70,7 @@ PiCar talks in the first person, sees through its camera, and acts through tools
 
 | Where | How |
 |---|---|
-| Near the car | Say **"Hey car, explore the room"**. Recognition runs offline on the USB microphone and is muted while the car speaks. |
+| Near the car | Turn on **Enable voice input and output** (Garage › Settings), press **Talk** and say *"explore the room"*. Recognition runs offline on the USB microphone and is muted while the car speaks. Voice is off by default; the microphone is only opened while it is on. Always-on listening for "hey car" is a separate opt-in setting, off by default. |
 | Phone | Tap the mic in the AI tab or **Ask PiCar** on the Drive tab (HTTPS address). |
 | Typing | Type in the AI tab, or tap a quick-prompt chip. |
 
@@ -74,7 +85,7 @@ PiCar is organised as specialist agents. Each one has a status card under **AI �
 | **Driver** | Talks with you, plans and delegates to the others | **Azure OpenAI** (`gpt-6.1-terra`, deployment `picar-vla`), or Claude with an Anthropic key, otherwise an offline command planner |
 | **Perception** | Objects, people, signs, lanes, scene descriptions, reading text | SSD-MobileNet on the IMX500 AI Camera (CPU fallback) + **Azure Vision** |
 | **Navigator** | GPS, saved places, place search, walking routes, missions | Phone/USB GPS + **Azure Maps** |
-| **Voice** | "Hey car" wake word, speech recognition, speaking | Vosk (offline wake word) + **Azure Speech**, falling back to Piper |
+| **Voice** | Push-to-talk (optional "hey car" wake word), speech recognition, speaking | Vosk (offline) + **Azure Speech**, falling back to Piper |
 | **Safety** | Collision, edge, traffic and E-stop layers | Deterministic code at 20 Hz. No agent can override it |
 | **Energy** | Battery level, charging, protection | Battery monitor |
 | **Scout** | Explores on its own, describes and photographs new things, reports back | Explore autopilot + Azure Vision (or the on-car detector) |
@@ -88,7 +99,7 @@ Azure for Students **can't pay for Claude**: Microsoft requires a pay-as-you-go 
 
 | Service | What PiCar does with it | Fallback without it |
 |---|---|---|
-| Azure AI **Speech** | Natural neural voice (e.g. `en-US-GuyNeural`, `en-IN-PrabhatNeural`). After the offline "hey car" wake word, the command itself is transcribed by Azure, which is far more accurate. Nothing is uploaded before the wake word | Piper / espeak voice, Vosk recognition |
+| Azure AI **Speech** | Natural neural voice (e.g. `en-US-GuyNeural`, `en-IN-PrabhatNeural`). After you press Talk (or say the optional "hey car" wake word), the command itself is transcribed by Azure, which is far more accurate. Nothing is uploaded before that | Piper / espeak voice, Vosk recognition |
 | Azure AI **Vision** (Image Analysis 4.0) | Scene captions, details, objects, reading signs (OCR) for "what do you see", "read the sign" and the Scout | On-car SSD-MobileNet object list |
 | Azure **Maps** | Search places and addresses near the car, and walking routes along real paths (Route Directions 2025-01-01, `travelMode: walking`), thinned into ~8 m waypoints | Saved places and straight-line waypoints |
 
@@ -200,6 +211,11 @@ Applied in this order on every tick, for every mode, including the AI:
 3. **Edge guard:** if the floor sensors see "air", the car backs off. Take the *Air* sample on the Calibrate tab first.
 4. **Emergency stop:** the red button, or Space on a keyboard. It also cancels the AI agent.
 5. **Watchdogs:** manual driving stops if the phone sends no joystick update for 0.6 s. AI moves are limited to 5 s each.
+6. **Sensor health:** if the ultrasonic sensor stops responding, every mode except Manual stops moving forward
+   and Manual is capped at 30 %. If the object detector delivers nothing (traffic rules on), or the front camera
+   delivers no new frame for 2 s (frozen, stalled or not open), autopilot speed is capped at 20 % and a warning
+   is shown; vision results (objects, target, lane) are dropped after 1 s without a new frame. A camera that
+   freezes without an error is reopened automatically (the Drive view shows "Front camera stalled - reconnecting").
 
 Each intervention is shown on screen with a reason (for example "Yielding to a person (87%)"), logged under Autopilot › Decisions, spoken if narration is on, and reported back to the AI agent.
 
@@ -208,6 +224,8 @@ Each intervention is shown on screen with a reason (for example "Yielding to a p
 - the control loop freezes for 1.5 s while the car is moving, or for 8 s at any time. PiCar OS then exits and systemd restarts it. Each event is logged in `data/failsafe.log`.
 - the whole process freezes. systemd's `WatchdogSec=10` kills it.
 - PiCar OS exits for any reason. `ExecStopPost` runs `tools/motor_stop.py`.
+- PiCar OS shuts down (also when started by hand: Ctrl+C, a closed SSH terminal). The control loop and motors are
+  stopped first; if the rest of the shutdown hangs for 6 s, the motor controller is reset before the process exits.
 - the Pi boots. `picar-motor-stop.service` stops a car that kept running through a brownout reboot.
 
 Run `./install_service.sh` again after updating to install the fail-safe. To stop the motors by hand, run `python3 tools/motor_stop.py`.
@@ -248,19 +266,52 @@ log (`data/routeguard/<session>/`).
 | [docs/AI_TOOL_STATEMENT.md](docs/AI_TOOL_STATEMENT.md) | Draft statement on AI tool use (team sections to complete) |
 | [docs/RouteGuard_Complete_Project_Proposal.pdf](docs/RouteGuard_Complete_Project_Proposal.pdf) | Proposal, revision 4 (§10 still names gpt-5.4-mini for mode B; the deployed model is gpt-6.1-terra) |
 
-## Optional PIN
+## Security: PIN and host names
 
-Anyone on your Wi-Fi can drive the car. To require a PIN for every control action:
-`PICAR_OS_PIN=1234 ./run.sh` (for the service, use the `Environment=` line in `picar-os.service`).
+**PIN (optional, off by default).** Without a PIN anyone on your Wi-Fi can drive the car. With one, every
+control action (POST/PUT/DELETE under `/api/`) needs it; the app asks once and remembers it. Use 6 or more
+digits and keep it out of the repository with a systemd override:
+
+```bash
+sudo systemctl edit picar-os        # add the two lines below, save, then: sudo systemctl restart picar-os
+# [Service]
+# Environment=PICAR_OS_PIN=<your 6+ digit PIN>
+```
+
+By hand: `PICAR_OS_PIN=<pin> ./run.sh`. Local users can read the value with `systemctl show`.
+5 different wrong PINs from one address lock it out for 60 s (HTTP 429). **Turning the E-stop on never needs
+the PIN**, so anyone at the app can stop the car; releasing it does. Viewing (camera, status) needs no PIN.
+
+**Host names (`PICAR_OS_ALLOWED_HOSTS`).** Against DNS rebinding, the app only answers requests addressed to an
+IP address, a single-label name (`raspberrypi`) or a local name (`*.local`, `*.lan`, `*.home`, `*.home.arpa`,
+`*.internal`, `*.localdomain`, `*.localhost`, `*.fritz.box`); other names get HTTP 403. To use another name
+(dynamic DNS, reverse proxy), list it: `Environment=PICAR_OS_ALLOWED_HOSTS=car.example.org,other.name`
+(`*` turns the check off). Every control request must also be JSON from the app's own origin, and bodies are
+limited to 1 MiB.
+
+## Known limitations
+
+- Hardware-dependent safety features (camera stall recovery, frozen-camera speed cap, shutdown motor stop,
+  voice switch) are covered by simulated tests; confirm them on the car with
+  [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md).
+- A camera stuck inside its driver may stay busy until PiCar OS restarts; the app keeps retrying.
+- GPS works outdoors only (a few metres accuracy); GPS heading needs about 4 m of driving first.
+- The battery percentage is estimated from voltage.
+- See [CHANGELOG.md](CHANGELOG.md) for the full list.
 
 ## Development
 
-Before changing code, read [AGENTS.md](AGENTS.md): it covers the safety rules, architecture, how to run the tests and the conventions, for people and AI agents alike. The roadmap is in [docs/PLAN.md](docs/PLAN.md).
+Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The roadmap is in [docs/PLAN.md](docs/PLAN.md).
 
 ```bash
-python3 -m unittest discover tests     # 130 hardware-free tests (Azure and VLA model calls are mocked)
-./run.sh --simulate --port 8090        # UI work without the car
+python3 -m venv --system-site-packages ~/.venvs/picar-test     # sees the car's packages, changes nothing system-wide
+~/.venvs/picar-test/bin/pip install -r requirements-dev.txt
+~/.venvs/picar-test/bin/python -m pytest                       # ~660 hardware-free tests (cloud/model calls mocked)
+./run.sh --simulate --port 8090 --https-port 0                 # UI work without the car (next to the running service)
 ```
+
+Tests that need optional packages (FastAPI and PyTorch for the RouteGuard cloud) skip without them. GitHub
+Actions runs the same suite on every push (`.github/workflows/tests.yml`).
 
 ```
 picar_os/
@@ -300,7 +351,7 @@ docs/            RESEARCH.md - literature and design rationale
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/state` | Telemetry, perception, GPS, mission, agent and voice status, events |
+| GET | `/api/state` | Telemetry, perception, GPS, mission, agent and voice status, events, camera health (`frame_age`, `stale`, `stalled`, `stalls`), `version`, `app_started` |
 | POST | `/api/mode` | `{"mode": "manual\|avoid\|line\|lane\|follow_face\|follow_color\|navigate"}` |
 | POST | `/api/drive` · `/api/look` · `/api/estop` | Manual control |
 | POST | `/api/agent/message` | `{"text": "...", "source": "chat"}`; read replies from `GET /api/agent/log?since=` |
