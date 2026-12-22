@@ -233,6 +233,8 @@ def draw(scr, car: Car, rec: TeleopRecorder, c: Controls, msg: str) -> None:
         (f"REC  {st['task']}   {st['seconds']:.0f} s   {st['steps']} steps   front {st['front_frames']}   "
          f"rear {st['rear_frames']}   idle skipped {st['skipped_idle']}") if st["recording"] else "not recording",
         f"     {st['error']}" if st.get("error") else "",
+        f"     !! {' + '.join(st['stale_cameras'])} camera FROZEN - no new frames, stop and check it"
+        if st.get("stale_cameras") else "",
         "",
         "W/S speed  A/D steer  SPACE stop  C straight  J/L/I/K camera  O centre  X e-stop",
         "R record  1 success  2 failure  3 discard  E erase 5 s  Q quit",

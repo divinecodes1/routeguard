@@ -22,6 +22,8 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from .gpsheading import GpsHeading
+
 log = logging.getLogger(__name__)
 EARTH_R = 6371008.8  # m
 
@@ -110,7 +112,10 @@ def _finite(value: str) -> float:
 
 
 def parse_nmea(line: str) -> dict | None:
-    """Parse RMC/GGA sentences into a partial fix dict (checksum verified)."""
+    """Parse RMC/GGA sentences into a partial fix dict (checksum verified).
+
+    GSV (satellites in view) gives ``{"talker": "GP", "in_view": n}`` - no "valid" key.
+    Estimated (dead-reckoning), manual and simulated fixes count as no fix."""
     line = line.strip()
     if not line.startswith("$") or "*" not in line:
         return None
@@ -127,7 +132,8 @@ def parse_nmea(line: str) -> dict | None:
     kind = f[0][2:]
     try:
         if kind == "RMC" and len(f) > 8:
-            if f[2] != "A":
+            # NMEA 2.3+ mode field: N none, E estimated, M manual, S simulator
+            if f[2] != "A" or (len(f) > 12 and f[12][:1] in ("N", "E", "M", "S")):
                 return {"valid": False}
             out = {"valid": True, "lat": _nmea_coord(f[3], f[4], 90.0), "lon": _nmea_coord(f[5], f[6])}
             if (out["lat"] is None) != (out["lon"] is None):
@@ -138,8 +144,8 @@ def parse_nmea(line: str) -> dict | None:
                 out["course"] = _finite(f[8]) % 360
             return out
         if kind == "GGA" and len(f) > 9:
-            if f[6] in ("", "0"):
-                return {"valid": False}
+            if f[6] in ("", "0", "6", "7", "8"):       # none, estimated, manual, simulator
+                return {"valid": False, "sats": int(f[7] or 0)}
             out = {"valid": True, "lat": _nmea_coord(f[2], f[3], 90.0), "lon": _nmea_coord(f[4], f[5])}
             if (out["lat"] is None) != (out["lon"] is None):
                 return None
@@ -149,6 +155,11 @@ def parse_nmea(line: str) -> dict | None:
                 out["alt"] = _finite(f[9])
             out["sats"] = int(f[7] or 0)
             return out
+        if kind == "GSV" and len(f) > 3:
+            n = int(f[3] or 0)
+            if not 0 <= n <= 99:
+                return None
+            return {"talker": f[0][:2], "in_view": n}
     except (ValueError, IndexError):
         return None
     return None
@@ -179,8 +190,12 @@ class GpsService:
         self.track: collections.deque[list[float]] = collections.deque(maxlen=600)
         self.serial_port: str | None = None
         self.serial_status = "not connected"
+        self.sats_used: int | None = None
+        self._in_view: dict[str, tuple[int, float]] = {}   # talker -> (satellites in view, t)
+        self._port_errors: dict[str, str] = {}
         self._running = False
         self._sim_heading = 0.0
+        self.track_heading = GpsHeading()     # heading learned from GPS + commanded motion
 
     # ------------------------------------------------------------- lifecycle
     @property
@@ -199,11 +214,24 @@ class GpsService:
     def stop(self) -> None:
         self._running = False
 
+    # The Robot HAT's 4-pin UART port is wired to GPIO14/15. On a Pi 5 that is
+    # /dev/ttyAMA0 (exists once config.txt has dtparam=uart0=on); /dev/serial0
+    # there points at the 3-pin debug connector (ttyAMA10) instead.
+    HAT_UART = "/dev/ttyAMA0"
+
     def _candidate_ports(self) -> list[str]:
         ports = sorted(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*"))
+        if os.path.exists(self.HAT_UART):
+            ports.append(self.HAT_UART)
         if self.store.s.gps_source == "serial":
-            ports += ["/dev/serial0"]
-        return ports
+            ports.append("/dev/serial0")
+        seen, out = set(), []
+        for p in ports:  # serial0 may be a symlink to a port already listed
+            real = os.path.realpath(p)
+            if real not in seen:
+                seen.add(real)
+                out.append(p)
+        return out
 
     def _serial_loop(self) -> None:
         try:
@@ -231,25 +259,49 @@ class GpsService:
                                 if not got_nmea:
                                     got_nmea = True
                                     self.serial_port = port
+                                    self._port_errors.pop(port, None)
                                     log.info("GPS module found on %s @ %d baud", port, baud)
-                                self.serial_status = f"{port} @ {baud}"
-                                if data.get("valid") and data.get("lat") is not None:
-                                    self._merge_serial(data)
-                                elif not data.get("valid"):
-                                    self.serial_status = f"{port}: searching for satellites"
-                    except Exception:  # noqa: BLE001 - port busy/unplugged
-                        pass
+                                self._note_nmea(port, baud, data)
+                    except Exception as exc:  # noqa: BLE001 - port busy/unplugged/no permission
+                        msg = f"{type(exc).__name__}: {exc}"
+                        if self._port_errors.get(port) != msg:   # log each new problem once
+                            self._port_errors[port] = msg
+                            log.warning("GPS port %s @ %d: %s", port, baud, msg)
                     if self.serial_port == port:
                         break
             self.serial_port = None
             self.serial_status = "not connected"
+            self.sats_used = None
+            self._in_view.clear()
             time.sleep(3)
+
+    def _note_nmea(self, port: str, baud: int, data: dict) -> None:
+        if "in_view" in data:                      # GSV: satellites in view, per constellation
+            self._in_view[data["talker"]] = (data["in_view"], time.monotonic())
+            return
+        if "sats" in data:
+            self.sats_used = data["sats"]
+        if data.get("valid"):
+            self.serial_status = f"{port} @ {baud}"
+            if data.get("lat") is not None:
+                self._merge_serial(data)
+        else:
+            view = self.sats_in_view()
+            seen = f"{view} in view, {self.sats_used or 0} used" if view is not None else "none seen yet"
+            self.serial_status = f"{port}: searching for satellites ({seen})"
+
+    def sats_in_view(self) -> int | None:
+        now = time.monotonic()
+        recent = [n for n, t in list(self._in_view.values()) if now - t < 5.0]
+        return sum(recent) if recent else None
 
     def _merge_serial(self, d: dict) -> None:
         if self.source != "serial":
             return
         with self.lock:
             prev = self.fix if self.fix and self.fix.source == "serial" else None
+            if prev and time.monotonic() - prev.t > 2.0:
+                prev = None    # don't carry speed/course/accuracy over from before an outage
             fix = Fix(d["lat"], d["lon"], d.get("accuracy", prev.accuracy if prev else None),
                       d.get("alt", prev.alt if prev else None),
                       d.get("speed", prev.speed if prev else None),
@@ -297,6 +349,14 @@ class GpsService:
                               "sim", time.monotonic()))
             self.compass = (self._sim_heading, time.monotonic())
 
+    def motion_step(self, speed_pct: float, steer_deg: float, dt: float) -> None:
+        """Called every control tick with the command sent to the motors."""
+        self.sim_step(speed_pct, steer_deg, dt)
+        self.track_heading.step(speed_pct, steer_deg, dt)
+        f = self.current()
+        if f is not None:
+            self.track_heading.add_fix(f.lat, f.lon, f.t)
+
     def _set_fix(self, fix: Fix) -> None:
         if not self.track or haversine(self.track[-1][0], self.track[-1][1], fix.lat, fix.lon) > 1.0:
             self.track.append([round(fix.lat, 7), round(fix.lon, 7)])
@@ -314,6 +374,9 @@ class GpsService:
         now = time.monotonic()
         if self.compass and now - self.compass[1] < 2.0 and (self.store.s.phone_mounted or self.source == "sim"):
             return self.compass[0], "compass"
+        track = self.track_heading.heading()
+        if track is not None:
+            return track[0], "gps-track"
         f = self.current()
         if f and f.course is not None and (f.speed or 0) > 0.25:
             return f.course, "gps-course"
@@ -323,7 +386,13 @@ class GpsService:
         f = self.current()
         hdg, hsrc = self.heading()
         out = {"source": self.source, "fix": f is not None, "serial": self.serial_status,
-               "heading": round(hdg, 1) if hdg is not None else None, "heading_source": hsrc}
+               "heading": round(hdg, 1) if hdg is not None else None, "heading_source": hsrc,
+               "heading_learn": self.track_heading.status()}
+        if self.sats_used is not None:
+            out["sats"] = self.sats_used
+        view = self.sats_in_view()
+        if view is not None:
+            out["sats_in_view"] = view
         if f:
             d = asdict(f)
             d["age"] = round(time.monotonic() - f.t, 1)

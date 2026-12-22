@@ -42,6 +42,7 @@ TELEOP_DIR = DATA_DIR / "teleop"
 RESULTS = ("success", "failure", "discard")
 MIN_FREE_BYTES = 200 * 1024 * 1024    # stop writing steps below this much free disk (keep the OS alive)
 DISK_CHECK_S = 2.0
+STALE_CAM_S = 2.0                     # a camera with no new frame for this long (while recording) has frozen
 
 
 @dataclass
@@ -129,6 +130,8 @@ class TeleopRecorder:
         self._disk_t = -1e9
         self._disk_ok = True
         self._rate_hz = 10.0
+        self._fresh_t = {"front": 0.0, "rear": 0.0}   # clock time of each camera's last new frame
+        self._stale: set[str] = set()
 
     # ------------------------------------------------------------- control
     @property
@@ -171,6 +174,8 @@ class TeleopRecorder:
             self._idle_since = None
             self.last_error = None
             self._disk_t = -1e9
+            self._fresh_t = {"front": self._t0, "rear": self._t0}
+            self._stale = set()
         self._write_meta()
         self._stop.clear()
         self._rate_hz = rate_hz
@@ -259,7 +264,8 @@ class TeleopRecorder:
         if ep:
             out.update(episode_id=ep.episode_id, task=ep.task, steps=ep.steps,
                        seconds=round(self.clock() - self._t0, 1), front_frames=ep.front_frames,
-                       rear_frames=ep.rear_frames, skipped_idle=ep.skipped_idle, rate_hz=ep.rate_hz)
+                       rear_frames=ep.rear_frames, skipped_idle=ep.skipped_idle, rate_hz=ep.rate_hz,
+                       stale_cameras=sorted(self._stale))
         return out
 
     # ------------------------------------------------------------- loop
@@ -317,6 +323,7 @@ class TeleopRecorder:
             rear, rseq = self._save_frame(self.rear_cam, "rear", n, ep.image_width, d)
             ep.front_frames += front is not None
             ep.rear_frames += rear is not None
+            self._check_stale(now, front, rear)
             iv = tel.get("intervention")
             step = Step(
                 step=n, t=round(now - self._t0, 3), t_wall=round(self.wall(), 3),
@@ -339,6 +346,23 @@ class TeleopRecorder:
         if steps % 50 == 0:
             self._write_meta()
         return True
+
+    def _check_stale(self, now: float, front: str | None, rear: str | None) -> None:
+        """Flag a camera that has stopped delivering new frames. Measured at recorded steps only, so idle
+        skipping is not a stall: a camera that freezes without an error would otherwise leave an episode
+        with one front image for hundreds of steps (seen on the car; the converter then skips it)."""
+        for name, cam, img in (("front", self.front_cam, front), ("rear", self.rear_cam, rear)):
+            if cam is None:
+                continue
+            if img is not None:
+                self._fresh_t[name] = now
+                if name in self._stale:
+                    self._stale.discard(name)
+                    log.info("teleop recorder: %s camera delivers frames again", name)
+            elif now - self._fresh_t[name] > STALE_CAM_S and name not in self._stale:
+                self._stale.add(name)
+                log.warning("teleop recorder: %s camera has sent no new frame for %.0f s - check it",
+                            name, now - self._fresh_t[name])
 
     def _disk_space_ok(self, d: Path, now: float) -> bool:
         """False (and last_error set) while the disk is nearly full: a full SD card corrupts the step

@@ -600,6 +600,7 @@ ol.plist li.current::before { background: var(--accent); color: var(--accent-ink
   backdrop-filter: blur(8px); font-size: 12px; font-variant-numeric: tabular-nums;
 }
 .rec-bar[hidden] { display: none; }
+.rec-bar.rec-warn { border-color: var(--warn); color: var(--warn); }
 .rec-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 8px var(--danger); animation: blink 1.2s infinite; }
 .rec-bar button {
   font: inherit; font-weight: 600; padding: 5px 9px; border-radius: 8px; cursor: pointer;

@@ -203,3 +203,67 @@ def test_gps_heading_and_ai_detections(rig):
     clock.t += 0.1; rec.record_step()
     s = steps(rec)[1]
     assert s["detections"] == [] and s["gps"] is None and s["heading_deg"] is None
+
+
+def _conv():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("conv_stale", "training/vla/convert_to_lerobot.py")
+    conv = importlib.util.module_from_spec(spec); spec.loader.exec_module(conv)
+    return conv
+
+
+def test_frozen_camera_flagged_and_recovers(rig):
+    rec, brain, front, rear, clock = rig
+    rec.start("drive to hall")
+    brain.drive(30, 0)
+    front.new_frame()
+    for _ in range(30):                        # 3 s: rear streams, front never sends another frame
+        rear.new_frame()
+        rec.record_step(); clock.t += 0.1
+    assert rec.status()["stale_cameras"] == ["front"]
+    front.new_frame(); rear.new_frame()
+    rec.record_step()
+    assert rec.status()["stale_cameras"] == []
+
+
+def test_idle_time_is_not_a_camera_stall(rig):
+    rec, brain, front, rear, clock = rig
+    rec.start("drive to hall")
+    brain.drive(30, 0)
+    front.new_frame(); rear.new_frame()
+    rec.record_step()
+    brain.drive(0, 0)
+    clock.t += 30                              # parked: idle steps are skipped, cameras keep running
+    front.new_frame(); rear.new_frame()
+    brain.drive(30, 0)
+    rec.record_step()
+    assert rec.status()["stale_cameras"] == []
+
+
+def test_converter_skips_frozen_camera_and_broken_images(rig, tmp_path):
+    conv = _conv()
+    rec, brain, front, rear, clock = rig
+    rec.start("room scout 1")
+    brain.drive(30, 5)
+    front.new_frame()
+    for _ in range(40):                        # front frozen after step 0, rear healthy
+        rear.new_frame()
+        rec.record_step(); clock.t += 0.1
+    ep = rec.stop("success")
+    d = tmp_path / ep.episode_id
+    _, st = conv.load_episode(d)
+    assert "front camera frozen" in conv.skip_reason(st, ["front", "rear"], d)
+    assert conv.skip_reason(st, ["rear"], d) is None
+    # the single front image is never reused beyond MAX_STALE_S
+    assert len(conv.usable_steps(st, "front", False, d)) == 1 + round(conv.MAX_STALE_S / 0.1)
+    # a JPEG cut short by a power cut counts as no new frame
+    (d / st[5]["rear"]).write_bytes(b"\xff\xd8\xff\xe0broken")
+    rows = conv.usable_rows(st, ["rear"], False, d)
+    assert len(rows) == 40 and rows[5][1]["rear"] == st[4]["rear"]
+    (tmp_path / "task_map.json").write_text(json.dumps({"Room  Scout 1": "scout the room"}))
+    report = conv.qa(tmp_path, conv.load_task_map(tmp_path / "task_map.json"))
+    assert report["episodes_per_task"] == {"scout the room": 1}
+    assert report["frozen_camera_episodes"] == {"front": [ep.episode_id]}
+    assert report["broken_images"] == {ep.episode_id: 1}
+    assert report["convertible_success_episodes"] == {"front+rear": 0, "front": 0, "rear": 1}
+    assert not any("record rate" in a for a in report["advice"])   # the frozen camera explains the stale steps

@@ -480,7 +480,7 @@ class Brain:
             self.hw.look(pan, tilt)
         if self.gps:
             dt = 0.05 if self._last_tick is None else min(0.2, now - self._last_tick)
-            self.gps.sim_step(cmd.speed, cmd.steer, dt)
+            self.gps.motion_step(cmd.speed, cmd.steer, dt)   # sim fix + GPS-track heading
         self._last_tick = now
 
         nav = self.modes["navigate"]

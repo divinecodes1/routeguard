@@ -826,7 +826,9 @@ const MapView = (() => {
     badge.className = "gps-badge" + (g.fix ? (g.accuracy > 15 ? " warn" : " ok") : "");
     badge.querySelector("span").textContent = g.fix ? `±${Math.round(g.accuracy ?? 0)} m` : "No fix";
     $("#gps-detail").innerHTML = g.fix
-      ? `${g.lat.toFixed(6)}, ${g.lon.toFixed(6)}<br>${esc(g.source)}${g.heading != null ? ` · heading ${Math.round(g.heading)}° (${esc(g.heading_source)})` : " · heading unknown"}`
+      ? `${g.lat.toFixed(6)}, ${g.lon.toFixed(6)}<br>${esc(g.source)}${g.sats != null ? ` · ${g.sats} sats` : ""}${g.heading != null
+          ? ` · heading ${Math.round(g.heading)}° (${esc(g.heading_source)}${g.heading_source === "gps-track" && g.heading_learn?.sigma != null ? ` ±${Math.round(g.heading_learn.sigma)}°` : ""})`
+          : g.heading_learn ? ` · learning heading: drive straight (${g.heading_learn.window_m} of ${g.heading_learn.need_m} m)` : " · heading unknown"}`
       : `Source: ${esc(g.source || "—")}${g.serial && g.serial !== "not connected" ? " · " + esc(g.serial) : ""}`;
     const hint = $("#map-hint");
     if (!window.isSecureContext && state.info?.https_port) {
@@ -1449,12 +1451,20 @@ const Rec = {
     this.on = !!st.recording;
     $("#btn-rec").classList.toggle("rec-on", this.on);
     $("#rec-bar").hidden = !this.on;
+    const stale = (this.on && st.stale_cameras) || [];
     if (this.on) {
       $("#rec-info").textContent = `REC ${Math.round(st.seconds)} s · ${st.steps} steps` +
-        (st.rear_camera ? ` · rear ${st.rear_frames}` : "") + (st.error ? " · ⚠ " + st.error : "");
+        (st.rear_camera ? ` · rear ${st.rear_frames}` : "") +
+        (stale.length ? ` · ⚠ ${stale.join(" + ")} camera frozen` : "") + (st.error ? " · ⚠ " + st.error : "");
       $("#rec-info").title = st.task;
     }
+    $("#rec-bar").classList.toggle("rec-warn", stale.length > 0);
+    // A frozen camera raises no error: without this the episode silently records one image for every step.
+    const added = stale.filter((c) => !this.stale.includes(c));
+    if (added.length) toast(`⚠ ${added.join(" + ")} camera frozen - no new frames. Stop and check it (Discard or Fail).`);
+    this.stale = stale;
   },
+  stale: [],
   async start() {
     const task = (prompt("Task for this episode (keep the wording identical across episodes):",
                          ls.get("rec.task", "drive to the red box")) || "").trim();

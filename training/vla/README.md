@@ -99,7 +99,19 @@ Copy `data/teleop/` from the Pi to your workstation, then:
 python training/vla/convert_to_lerobot.py qa --src data/teleop          # counts, gaps, advice
 pip install lerobot   # pin the version; the converter's LeRobot calls were not verified against the newest release
 python training/vla/convert_to_lerobot.py convert --src data/teleop --out datasets/picar_teleop \
-    --repo-id <hf_user>/picar_teleop --results success
+    --repo-id <hf_user>/picar_teleop --results success [--cameras front,rear]
+```
+
+What the converter leaves out (the episodes stay on disk):
+
+- **Frozen cameras.** A camera can stop sending frames without raising an error. If a chosen camera has new frames in fewer than a quarter of an episode's steps, that episode is skipped. The QA report lists these episodes under `frozen_camera_episodes`, and `convertible_success_episodes` shows how many episodes each camera choice keeps. Use `--cameras rear` to convert them without the front camera. While you record, the app's REC bar and the terminal recorder warn when a camera freezes.
+- **Old frames.** A step without a new frame reuses the previous image for at most 0.5 s. After that the step is dropped.
+- **Broken images.** A JPEG that does not decode, for example one cut short by a power cut, counts as missing.
+
+**Task names.** To merge differently worded recordings of the same task, put a `task_map.json` in `data/teleop/` (or pass `--task-map FILE`). Matching ignores case and extra spaces:
+
+```json
+{"room scout 1": "scout the room", "room scout 2": "scout the room"}
 ```
 
 Training runs on a GPU (workstation, Kaggle or Colab), never on the Pi. For a SmolVLA or ACT baseline, see `research_notes/vla-small-robot-cars/data_training_small_cars.md`.
