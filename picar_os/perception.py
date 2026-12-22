@@ -334,7 +334,7 @@ class Perception:
     # ------------------------------------------------------------- queries
     # The camera froze or is gone (camera.camera_blind): drop every vision result. Earlier than the
     # brain's speed cap (brain.CAMERA_STALE, 2 s) on purpose: by the time the car is limited to a
-    # crawl it has nothing stale left to follow. ~30 fps normally, so 1 s is far beyond a hiccup.
+    # crawl it has nothing stale left to follow. The front camera runs at 20 fps: 1 s is 20 lost frames.
     CAMERA_STALE = 1.0
 
     def camera_stale(self) -> bool:
