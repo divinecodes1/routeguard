@@ -6,7 +6,8 @@ Sources (``settings.gps_source``):
   serial  a USB/UART GPS module speaking NMEA 0183 (e.g. u-blox NEO-6M/M8N).
   sim     a simulated fix that integrates the commanded motion (bicycle model),
           for testing missions on the desk.
-  auto    serial if a USB GPS is plugged in, otherwise phone.
+  auto    the GPS module while it has a fix; until then (indoors, cold start) the phone's
+          shared position, if any.
 """
 from __future__ import annotations
 
@@ -203,8 +204,18 @@ class GpsService:
         if self.simulate and src == "auto":
             return "sim"
         if src == "auto":
-            return "serial" if self.serial_port else "phone"
+            if not self.serial_port:
+                return "phone"
+            f = self.current()
+            return "phone" if f is not None and f.source == "phone" else "serial"
         return src
+
+    def _accepts(self, kind: str) -> bool:
+        """Whether a fix from `kind` ("serial"/"phone") may be used. In auto mode both may: a module
+        without a fix must not hide the phone's position, which left the map empty indoors."""
+        if self.store.s.gps_source == "auto" and not self.simulate:
+            return kind in ("serial", "phone")
+        return self.source == kind
 
     def start(self) -> None:
         self._running = True
@@ -298,7 +309,7 @@ class GpsService:
         return sum(recent) if recent else None
 
     def _merge_serial(self, d: dict) -> None:
-        if self.source != "serial":
+        if not self._accepts("serial"):       # a module fix always wins over the phone's
             return
         with self.lock:
             prev = self.fix if self.fix and self.fix.source == "serial" else None
@@ -314,7 +325,7 @@ class GpsService:
     def update_from_phone(self, lat: float, lon: float, accuracy: float | None = None,
                           alt: float | None = None, speed: float | None = None,
                           course: float | None = None) -> bool:
-        if self.source != "phone":
+        if not self._accepts("phone"):
             return False
         lat, lon = check_coords(lat, lon)
         # the browser sends whatever it likes (null, strings, NaN): only finite numbers reach the
@@ -323,6 +334,9 @@ class GpsService:
         fix = Fix(lat, lon, _opt_float(accuracy, 0.0), _opt_float(alt), _opt_float(speed, 0.0),
                   course % 360 if course is not None else None, "phone", time.monotonic())
         with self.lock:
+            cur = self.current()
+            if cur is not None and cur.source == "serial":    # auto: the module has a fix, keep it
+                return False
             self._set_fix(fix)
         return True
 
@@ -360,6 +374,9 @@ class GpsService:
             self.track_heading.add_fix(f.lat, f.lon, f.t)
 
     def _set_fix(self, fix: Fix) -> None:
+        if self.fix is not None and self.fix.source != fix.source:
+            # phone and module positions disagree by metres: mixing them would fake a turn
+            self.track_heading.reset()
         if not self.track or haversine(self.track[-1][0], self.track[-1][1], fix.lat, fix.lon) > 1.0:
             self.track.append([round(fix.lat, 7), round(fix.lon, 7)])
         self.fix = fix

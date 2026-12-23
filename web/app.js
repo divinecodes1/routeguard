@@ -1095,7 +1095,7 @@ const Garage = (() => {
       ["rear_camera", "Use the rear camera", "bool", "Restart PiCar OS to apply."],
     ]],
     ["Navigation", "nav", [
-      ["gps_source", "GPS source", "select", ["auto", "phone", "serial", "sim"], "auto = USB GPS if plugged in, otherwise this phone."],
+      ["gps_source", "GPS source", "select", ["auto", "phone", "serial", "sim"], "auto = GPS module while it has a fix, otherwise this phone's shared position."],
       ["nav_speed", "Navigation speed", "range", 10, 80, 5, "%"],
       ["arrive_radius", "Arrival radius", "range", 1, 15, 0.5, " m"],
       ["phone_mounted", "Phone mounted on car (compass)", "bool"],

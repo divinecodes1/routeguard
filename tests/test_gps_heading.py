@@ -232,5 +232,47 @@ class ClosedLoopNavigationTests(unittest.TestCase):
         self.assertFalse(failures, f"missed: {failures}\nall: {results}")
 
 
+
+class AutoSourceTests(unittest.TestCase):
+    """gps_source=auto with the module connected: the phone fills in until the module has a fix."""
+
+    def setUp(self):
+        self.g = GpsService(SimpleNamespace(s=Settings(gps_source="auto")))
+        self.g.serial_port = "/dev/ttyAMA0"          # module talking, but indoors: no fix
+
+    def test_phone_position_used_while_module_has_no_fix(self):
+        self.assertTrue(self.g.update_from_phone(LAT0, LON0, 20.0))
+        self.assertEqual(self.g.current().source, "phone")
+        self.assertEqual(self.g.source, "phone")
+        self.assertTrue(self.g.status()["fix"])
+
+    def test_module_fix_wins_and_phone_is_ignored_while_it_lasts(self):
+        self.g.update_from_phone(LAT0, LON0, 20.0)
+        self.g._merge_serial({"valid": True, "lat": LAT0 + 1e-4, "lon": LON0, "accuracy": 3.0})
+        self.assertEqual((self.g.current().source, self.g.source), ("serial", "serial"))
+        self.assertFalse(self.g.update_from_phone(LAT0, LON0, 20.0))
+        self.assertEqual(self.g.current().source, "serial")
+        self.g.fix.t -= GpsService.STALE_S + 1           # module loses its fix (went indoors)
+        self.assertTrue(self.g.update_from_phone(LAT0, LON0, 20.0))
+        self.assertEqual(self.g.current().source, "phone")
+
+    def test_source_switch_resets_the_heading_learner(self):
+        self.g.update_from_phone(LAT0, LON0, 20.0)
+        self.g.track_heading.step(50, 0, 1.0)
+        self.assertGreater(self.g.track_heading.odo, 0)
+        self.g._merge_serial({"valid": True, "lat": LAT0, "lon": LON0, "accuracy": 3.0})
+        self.assertEqual(self.g.track_heading.odo, 0.0)
+
+    def test_explicit_sources_unchanged(self):
+        g = GpsService(SimpleNamespace(s=Settings(gps_source="serial")))
+        self.assertFalse(g.update_from_phone(LAT0, LON0, 5.0))
+        g = GpsService(SimpleNamespace(s=Settings(gps_source="phone")))
+        g._merge_serial({"valid": True, "lat": LAT0, "lon": LON0})
+        self.assertIsNone(g.current())
+        g = GpsService(SimpleNamespace(s=Settings(gps_source="auto")), simulate=True)
+        self.assertEqual(g.source, "sim")
+        self.assertFalse(g.update_from_phone(LAT0, LON0, 5.0))
+
+
 if __name__ == "__main__":
     unittest.main()
