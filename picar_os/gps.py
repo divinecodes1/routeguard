@@ -194,6 +194,7 @@ class GpsService:
         self._in_view: dict[str, tuple[int, float]] = {}   # talker -> (satellites in view, t)
         self._port_errors: dict[str, str] = {}
         self._running = False
+        self._wake = threading.Event()          # cuts the wait between port scans short (search())
         self._sim_heading = 0.0
         self.track_heading = GpsHeading()     # heading learned from GPS + commanded motion
 
@@ -223,6 +224,13 @@ class GpsService:
 
     def stop(self) -> None:
         self._running = False
+        self._wake.set()
+
+    def search(self) -> None:
+        """Look for the GPS module now instead of after the pause between scans (the app's
+        "Search GPS" button). A module that is already found and tracking satellites is left alone:
+        only time under open sky gets it a fix."""
+        self._wake.set()
 
     # The Robot HAT's 4-pin UART port is wired to GPIO14/15. On a Pi 5 that is
     # /dev/ttyAMA0 (exists once config.txt has dtparam=uart0=on); /dev/serial0
@@ -254,7 +262,8 @@ class GpsService:
             # --simulate with "auto" drives the simulated GPS (see source): don't open the serial ports,
             # which the car's own PiCar OS service may be reading at the same time
             if src not in ("auto", "serial") or (self.simulate and src == "auto"):
-                time.sleep(2)
+                self._wake.wait(2)
+                self._wake.clear()
                 continue
             for port in self._candidate_ports():
                 for baud in (9600, 38400, 115200):
@@ -286,7 +295,8 @@ class GpsService:
             self.serial_status = "not connected"
             self.sats_used = None
             self._in_view.clear()
-            time.sleep(3)
+            self._wake.wait(3)
+            self._wake.clear()
 
     def _note_nmea(self, port: str, baud: int, data: dict) -> None:
         if "in_view" in data:                      # GSV: satellites in view, per constellation
@@ -302,6 +312,19 @@ class GpsService:
             view = self.sats_in_view()
             seen = f"{view} in view, {self.sats_used or 0} used" if view is not None else "none seen yet"
             self.serial_status = f"{port}: searching for satellites ({seen})"
+
+    SYSTEMS = {"GP": "GPS", "BD": "BeiDou", "GB": "BeiDou", "GL": "GLONASS", "GA": "Galileo",
+               "GQ": "QZSS", "QZ": "QZSS", "GI": "NavIC"}
+
+    def sats_by_system(self) -> dict[str, int]:
+        """Satellites in view per constellation (GSV talker), e.g. {"GPS": 7, "BeiDou": 4}."""
+        now = time.monotonic()
+        out: dict[str, int] = {}
+        for talker, (n, t) in list(self._in_view.items()):
+            if now - t < 5.0:
+                name = self.SYSTEMS.get(talker, talker)
+                out[name] = out.get(name, 0) + n
+        return out
 
     def sats_in_view(self) -> int | None:
         now = time.monotonic()
@@ -412,6 +435,7 @@ class GpsService:
         view = self.sats_in_view()
         if view is not None:
             out["sats_in_view"] = view
+            out["sats_by_system"] = self.sats_by_system()
         if f:
             d = asdict(f)
             d["age"] = round(time.monotonic() - f.t, 1)

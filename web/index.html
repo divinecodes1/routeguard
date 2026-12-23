@@ -294,7 +294,20 @@
         <div class="gps-row">
           <div class="gps-badge" id="gps-badge"><svg><use href="#i-gps"/></svg><span>No fix</span></div>
           <div class="gps-detail" id="gps-detail">—</div>
+          <button class="btn icon ghost" id="gps-search" title="Search for GPS"><svg><use href="#i-search"/></svg></button>
           <button class="btn icon ghost" id="map-center" title="Centre on car"><svg><use href="#i-locate"/></svg></button>
+        </div>
+        <div class="gps-search hidden" id="gps-search-panel" aria-live="polite">
+          <div class="gps-search-head">
+            <span class="gps-pulse"></span><b id="gps-search-title">Searching for GPS…</b>
+            <span class="gps-search-time" id="gps-search-time">0:00</span>
+            <button class="btn icon ghost" id="gps-search-close" title="Close"><svg><use href="#i-x"/></svg></button>
+          </div>
+          <div class="gps-search-line" id="gps-search-module">—</div>
+          <div class="gps-meter" title="Satellites used for the fix (4 needed)"><i id="gps-search-meter"></i></div>
+          <div class="gps-search-line" id="gps-search-sats">—</div>
+          <div class="gps-search-tip" id="gps-search-tip"></div>
+          <button class="btn hidden" id="gps-search-phone"><svg><use href="#i-locate"/></svg>Use this phone's location meanwhile</button>
         </div>
         <div class="hint-card hidden" id="map-hint"></div>
         <form class="map-search" id="map-search" autocomplete="off">

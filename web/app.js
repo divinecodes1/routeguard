@@ -751,6 +751,8 @@ const httpsUrl = () => `https://${location.hostname}:${state.info.https_port}/`;
 const MapView = (() => {
   let map = null, L = null, carMarker = null, accCircle = null, track = null, wpLayer = null, placeLayer = null, line = null;
   let followCar = true, loading = false, lastTrack = 0, gpsWatch = null, lastSent = 0;
+  let search = null;            // GPS search panel: { t0, found } while it is open
+  const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
   function loadLeaflet() {
     if (window.L) return Promise.resolve(window.L);
@@ -837,6 +839,7 @@ const MapView = (() => {
 
   function renderPanel() {
     const st = state.st || {}, g = st.gps || {};
+    renderSearch();
     const badge = $("#gps-badge");
     badge.className = "gps-badge" + (g.fix ? (g.accuracy > 15 ? " warn" : " ok") : "");
     badge.querySelector("span").textContent = g.fix ? `±${Math.round(g.accuracy ?? 0)} m` : "No fix";
@@ -886,6 +889,76 @@ const MapView = (() => {
   $("#mission-clear").onclick = guard(() => post("/api/mission", { action: "clear" }));
   $("#map-center").onclick = () => { followCar = true; const g = state.st?.gps; if (map && g?.fix) map.setView([g.lat, g.lon], 19); };
 
+  // ---- GPS search: look for the module now, then show progress until there is a fix ----
+  function renderSearch() {
+    const panel = $("#gps-search-panel");
+    if (!search) { panel.classList.add("hidden"); return; }
+    const g = state.st?.gps || {}, setting = state.settings?.gps_source || "auto";
+    const secs = (Date.now() - search.t0) / 1000;
+    const serial = String(g.serial || "not connected");
+    const connected = serial !== "not connected" && !serial.startsWith("pyserial");
+    const used = g.sats ?? 0, view = g.sats_in_view ?? 0;
+    if (g.fix && search.found == null) {
+      search.found = secs;
+      toast(`GPS fix (${g.source}) ±${Math.round(g.accuracy ?? 0)} m after ${mmss(secs)}`);
+      followCar = true;
+      if (map) map.setView([g.lat, g.lon], 19);
+    }
+    if (search.found != null && secs - search.found > 10) { search = null; panel.classList.add("hidden"); return; }
+    panel.classList.remove("hidden");
+    panel.classList.toggle("found", !!g.fix);
+    $("#gps-search-time").textContent = mmss(search.found ?? secs);
+    $("#gps-search-meter").style.width = `${Math.min(100, (g.fix ? 4 : used) * 25)}%`;
+    const systems = Object.entries(g.sats_by_system || {}).map(([k, n]) => `${esc(k)} ${n}`).join(", ");
+    $("#gps-search-sats").innerHTML = connected
+      ? `${view} satellite${view === 1 ? "" : "s"} in view${systems ? ` (${systems})` : ""} · ${used} used, 4 needed` : "";
+    let title, module, tip;
+    if (g.fix) {
+      title = "GPS fix found";
+      module = `Position from ${esc(g.source)} · ±${Math.round(g.accuracy ?? 0)} m`;
+      tip = g.source === "phone" && setting === "auto"
+        ? "Using this phone's position. The GPS module keeps searching and takes over once it has a fix."
+        : "Drive about 4 m in a straight line so the car learns which way it faces.";
+    } else if (setting === "phone") {
+      title = "Waiting for this phone's position";
+      module = "GPS source is set to phone (Garage › Settings).";
+      tip = $("#share-gps").checked ? "Waiting for the phone to report its location…" : "Turn on \"Share this phone's GPS\" below.";
+    } else if (setting === "sim") {
+      title = "Simulated GPS";
+      module = "GPS source is set to sim (Garage › Settings): there is no real position.";
+      tip = "Set the GPS source to auto to use the GPS module.";
+    } else if (!connected) {
+      title = "Looking for the GPS module…";
+      module = `Module: ${esc(serial)}`;
+      tip = secs < 15 ? "Scanning the serial ports…"
+        : "No GPS module answers. Check that the battery is charged and switched on (the Robot HAT powers the module) and that its cable sits in the UART port.";
+    } else {
+      title = "Searching for satellites…";
+      module = `Module: ${esc(serial.split(":")[0])}`;
+      tip = secs > 600 ? "No fix after 10 min. Make sure the antenna faces up and is clear of the Pi, motors and cables."
+        : view < 4 ? "Too few satellites in view. Take the car outside under open sky, away from walls and trees."
+        : "Satellites in view - working out the position. Keep the car still under open sky (a first fix takes 1-5 min).";
+    }
+    $("#gps-search-title").textContent = title;
+    $("#gps-search-module").innerHTML = module;
+    $("#gps-search-tip").textContent = tip;
+    $("#gps-search-phone").classList.toggle("hidden", !!g.fix || setting === "sim" || $("#share-gps").checked);
+  }
+  $("#gps-search").onclick = guard(async () => {
+    search = { t0: Date.now(), found: null };
+    renderSearch();
+    const r = await post("/api/gps/search");
+    if (state.st) { const { ok, setting, ...gps } = r; state.st.gps = gps; }
+    renderSearch();
+  });
+  $("#gps-search-close").onclick = () => { search = null; renderSearch(); };
+  $("#gps-search-phone").onclick = () => {
+    if (!window.isSecureContext) { toast("Phone location needs the secure address: " + httpsUrl(), true); return; }
+    $("#share-gps").checked = true;
+    shareGps(true);
+    renderSearch();
+  };
+
   // ---- Azure Maps search & walking routes ----
   let routeLine = null;
   $("#map-search").onsubmit = guard(async (e) => {
@@ -912,8 +985,10 @@ const MapView = (() => {
   });
 
   // ---- phone as GPS / compass ----
+  let gpsWarned = false;
   function shareGps(on) {
     ls.set("shareGps", on);
+    gpsWarned = false;
     if (gpsWatch !== null) { navigator.geolocation.clearWatch(gpsWatch); gpsWatch = null; }
     if (!on) return;
     if (!window.isSecureContext || !navigator.geolocation) {
@@ -924,7 +999,13 @@ const MapView = (() => {
       lastSent = Date.now();
       const c = p.coords;
       post("/api/gps", { lat: c.latitude, lon: c.longitude, accuracy: c.accuracy, alt: c.altitude, speed: c.speed, course: c.heading })
-        .then((r) => { if (!r.accepted) toast(`GPS source is set to "${r.source}" - change it in Garage › Settings`, true); })
+        .then((r) => {
+          // in auto mode the module's own fix wins - not an error; warn once, not on every update
+          if (!r.accepted && state.settings?.gps_source !== "auto" && !gpsWarned) {
+            gpsWarned = true;
+            toast(`GPS source is set to "${r.source}" - change it in Garage › Settings`, true);
+          }
+        })
         .catch(() => {});
     }, (err) => { toast("GPS: " + err.message, true); $("#share-gps").checked = false; ls.set("shareGps", false); },
     { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 });

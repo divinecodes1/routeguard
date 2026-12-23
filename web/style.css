@@ -377,6 +377,18 @@ ol.plist li.current::before { background: var(--accent); color: var(--accent-ink
 .gps-badge.ok { background: rgba(52, 211, 153, .12); color: var(--ok); }
 .gps-badge.warn { background: rgba(251, 191, 36, .12); color: var(--warn); }
 .gps-detail { flex: 1; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 0; }
+.gps-search { display: flex; flex-direction: column; gap: 7px; padding: 10px 12px; border-radius: 12px; background: var(--solid-2); border: 1px solid var(--line); font-size: 12.5px; }
+.gps-search-head { display: flex; align-items: center; gap: 8px; }
+.gps-search-head .btn.icon { margin: -6px -6px -6px 0; }
+.gps-search-head b { flex: 1; min-width: 0; }
+.gps-search-time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.gps-pulse { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: blink 1.2s infinite; }
+.gps-search.found .gps-pulse { background: var(--ok); box-shadow: 0 0 8px var(--ok); animation: none; }
+.gps-search-line { color: var(--muted); font-variant-numeric: tabular-nums; }
+.gps-search-tip { color: var(--text); line-height: 1.4; }
+.gps-meter { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.gps-meter i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .4s; }
+.gps-search.found .gps-meter i { background: var(--ok); }
 .nav-status { font-size: 14px; margin: 8px 0; }
 .nav-status b { color: var(--accent); }
 .leaflet-container { background: #0b1016 !important; font: inherit !important; }

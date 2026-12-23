@@ -274,5 +274,26 @@ class AutoSourceTests(unittest.TestCase):
         self.assertFalse(g.update_from_phone(LAT0, LON0, 5.0))
 
 
+
+class SearchTests(unittest.TestCase):
+    """The app's "Search GPS" button: rescan now, and satellites in view per constellation."""
+
+    def test_search_cuts_the_wait_between_port_scans_short(self):
+        g = GpsService(SimpleNamespace(s=Settings(gps_source="auto")))
+        self.assertFalse(g._wake.is_set())
+        g.search()
+        self.assertTrue(g._wake.is_set())
+
+    def test_satellites_in_view_per_system(self):
+        g = GpsService(SimpleNamespace(s=Settings(gps_source="serial")))
+        for line in ("$GPGSV,2,1,07,01,,,21,0", "$BDGSV,1,1,03,0", "$GLGSV,1,1,02,0", "$GXGSV,1,1,01,0"):
+            g._note_nmea("/dev/ttyAMA0", 9600, parse_nmea(nmea(line[1:])))
+        self.assertEqual(g.sats_by_system(), {"GPS": 7, "BeiDou": 3, "GLONASS": 2, "GX": 1})
+        st = g.status()
+        self.assertEqual((st["sats_in_view"], st["sats_by_system"]["GPS"]), (13, 7))
+        g._in_view = {k: (n, t - 10) for k, (n, t) in g._in_view.items()}   # all older than 5 s
+        self.assertEqual(g.sats_by_system(), {})
+        self.assertNotIn("sats_by_system", g.status())
+
 if __name__ == "__main__":
     unittest.main()

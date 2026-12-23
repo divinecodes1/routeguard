@@ -399,6 +399,13 @@ def create_app(brain: Brain, pin: str | None = None, hub: AgentHub | None = None
         accepted = gps.update_from_phone(lat, lon, accuracy, b.get("alt"), b.get("speed"), b.get("course"))
         return jsonify(ok=True, accepted=accepted, source=gps.source)
 
+    @app.post("/api/gps/search")
+    def api_gps_search():
+        if gps is None:
+            return jsonify(error="GPS not available"), 503
+        gps.search()
+        return jsonify(ok=True, setting=store.s.gps_source, **gps.status())
+
     @app.post("/api/compass")
     def api_compass():
         heading = opt_number(body().get("heading"), "heading")

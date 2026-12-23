@@ -207,5 +207,17 @@ class BatteryPointsTests(TmpStoreMixin, unittest.TestCase):
         self.assertEqual(self.client.get("/api/battery?points=1").get_json()["history"][0]["t"], 9)
 
 
+class GpsSearchTests(ServerFixBase):
+    def test_search_endpoint_wakes_the_module_scan_and_returns_status(self):
+        r = self.client.post("/api/gps/search", json={})
+        self.assertEqual(r.status_code, 200)
+        d = r.get_json()
+        self.assertEqual((d["ok"], d["setting"], d["fix"]), (True, "phone", False))
+        self.assertTrue(self.gps._wake.is_set())
+
+    def test_search_needs_json_like_every_post(self):
+        self.assertEqual(self.client.post("/api/gps/search", data="x", content_type="text/plain").status_code, 415)
+
+
 if __name__ == "__main__":
     unittest.main()
