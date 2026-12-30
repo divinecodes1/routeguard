@@ -8,9 +8,12 @@ team's request:
   * concrete parameter values with their rationale and tuning method (section 9),
   * the cloud decision comparison as a full Part 2 of the project (section 10).
 Frame-based timings are derived from FPS, the IMX500 inference rate measured on the car.
-Earlier revisions are in docs/archive/.
+Corrected 30 December 2026, plan unchanged: PiCar OS is version 1.0.0 (its internal builds were
+called 3.0.0) and mode B uses the picar-vla deployment (gpt-6.1-terra; gpt-5.4-mini was deleted).
+Earlier revisions, and revision 4 as first issued, are in docs/archive/.
 """
 import math
+import os
 from pathlib import Path
 
 from reportlab.graphics.shapes import Drawing, Line, Polygon, Rect, String
@@ -27,6 +30,7 @@ from reportlab.platypus import (CondPageBreak, PageBreak, Paragraph, SimpleDocTe
 ROOT = Path(__file__).resolve().parents[2]
 OUT = str(ROOT / "docs" / "RouteGuard_Complete_Project_Proposal.pdf")
 DATE = "12 November 2026"
+CORRECTED = "30 December 2026"
 
 # IMX500 on-sensor inference rate measured on this car (see section 9).
 FPS = 23.0
@@ -45,7 +49,8 @@ def ms(n_frames: int) -> str:
 
 
 # ── Fonts: Carlito (metric-compatible with Calibri, as in revision 1) ──
-CF = "/usr/share/fonts/truetype/crosextra/"
+# apt package fonts-crosextra-carlito, or point CARLITO_DIR at a folder with the four .ttf files
+CF = os.environ.get("CARLITO_DIR", "/usr/share/fonts/truetype/crosextra").rstrip("/") + "/"
 for n, f in [("Carlito", "Carlito-Regular.ttf"), ("Carlito-Bold", "Carlito-Bold.ttf"),
              ("Carlito-Italic", "Carlito-Italic.ttf"), ("Carlito-BoldItalic", "Carlito-BoldItalic.ttf")]:
     pdfmetrics.registerFont(TTFont(n, CF + f))
@@ -177,11 +182,12 @@ story += table(["Proposal detail", "Description"], [
                 "images calibrate the INT8 quantization"],
     ["Hardware", "SunFounder PiCar-X v2.0, Raspberry Pi 5 (8 GB), 32 GB microSD, Raspberry Pi AI Camera "
                  "(IMX500), all confirmed on the car"],
-    ["Software base", "PiCar OS 3.0.0 on the same car: hardware wrapper, calibration, 20 Hz safety layers"],
+    ["Software base", "PiCar OS 1.0.0 on the same car: hardware wrapper, calibration, 20 Hz safety layers"],
     ["Cloud comparison", "Mode A local rules vs B external AI API vs C custom fusion API on Azure ML"],
     ["Demo", "Mode A offline on a desk and a tabletop route; modes B and C live when the room has network, "
              "otherwise from recorded replays; dry run in the demo room"],
-    ["Status and date", f"Revised proposal for instructor review | {DATE}. Replaces revisions 1–3"],
+    ["Status and date", f"Revised proposal for instructor review | {DATE}. Replaces revisions 1–3. "
+                        f"Corrected {CORRECTED}: PiCar OS version number and mode B model"],
 ], [0.24, 0.76])
 story += [diagram(), Spacer(1, 2),
           P("Blue: Part 1, on the car and offline. Sand: Part 2, called only at junction and ambiguous events "
@@ -287,7 +293,7 @@ story += table(["Included", "Outside the scope"], [
 story += H2("Assumptions")
 story.append(P(f"Confirmed on the car on {DATE}: Raspberry Pi 5 Model B with 8 GB RAM, a 32 GB microSD card, the "
                "IMX500 AI Camera detected by rpicam-hello, and Sony's IMX500 model packages installed. PiCar OS "
-               "3.0.0 [7] already runs on this car and provides the hardware wrapper, calibration, phone console "
+               "[7] (internal build 3.0.0 then, released as 1.0.0) already runs on this car and provides the hardware wrapper, calibration, phone console "
                "and safety layers. Its CPU detector (SSD-MobileNet) is replaced by the IMX500 detector. Team size "
                "and the course deadline remain to be confirmed. The detailed IMX500 pipeline follows the "
                "instructions the course provides. We will confirm with the instructor that Part 2's cloud "
@@ -516,7 +522,7 @@ story.append(P("Part 2 uses the Part 1 detector and asks whether higher-level AI
                "(section 13) so the course requirements are never at risk."))
 story += H2("Three decision modes")
 story += table(["Attribute", "A Local rules", "B External AI API", "C Custom fusion API"], [
-    ["Engine", "State machine rules", "Existing multimodal provider: the Azure OpenAI gpt-5.4-mini deployment that "
+    ["Engine", "State machine rules", "Existing multimodal provider: the Azure OpenAI gpt-6.1-terra deployment that "
                                       "PiCar OS already uses", "Our fusion MLP on an Azure ML managed online endpoint [9]"],
     ["Inputs", "Tracks, sensors, mission state", "Junction images, tracks, sensor history, mission context",
      "Track and sensor features"],
@@ -547,7 +553,7 @@ story.append(P("All three modes see identical frozen event packets recorded on t
                "fields, or replace the fusion model with rules. Test events are never used to tune prompts or models."))
 story += H2("Azure resources and cost")
 story.append(P("The Azure for Students subscription and resource group that PiCar OS already uses are sufficient. "
-               "Mode B uses the existing gpt-5.4-mini deployment. Mode C needs an Azure ML workspace, a CPU "
+               "Mode B uses the existing gpt-6.1-terra deployment (picar-vla). Mode C needs an Azure ML workspace, a CPU "
                "endpoint (an MLP needs no GPU) and the gateway. Cost is estimated as serving hours × rate + API "
                "usage + storage and gateway, recorded per mission. Managed endpoints cost money while idle, so they "
                "are created only for test windows and deleted afterwards. [10] No paid resource is created before "
@@ -666,7 +672,7 @@ refs = [
      "https://github.com/sony/model_optimization"),
     ("ASE-M-2 project examples and requirements", "Course brief, Prof. Dr. Thomas Ewender, Winter Term 2026/27.",
      "docs/ASE_M100_project_work.pdf"),
-    ("PiCar OS 3.0.0 documentation", "Software base on the same car: safety layers, hardware wrapper, calibration, Azure.",
+    ("PiCar OS 1.0.0 documentation", "Software base on the same car: safety layers, hardware wrapper, calibration, Azure.",
      "docs/PiCar_OS_Documentation.pdf and docs/RESEARCH.md"),
     ("Kirillov et al., Segment Anything", "ICCV 2023; used for box proposals during labeling.",
      "https://arxiv.org/abs/2304.02643"),

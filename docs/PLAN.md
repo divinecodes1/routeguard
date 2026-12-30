@@ -2,13 +2,13 @@
 
 Status on 2026-12-03, and the plan from here to a production-grade car and a finished RouteGuard project.
 
-**Owner key:** **You** means the work needs the physical car, money or a decision. **Agent** means an AI coding agent can do it from the repo (follow [AGENTS.md](../AGENTS.md)).
+**Owner key:** **You** means the work needs the physical car, money or a decision. **Agent** means an AI coding agent can do it from the repo (follow `AGENTS.md`, a local file that git ignores, so it is missing from a fresh clone).
 
 ## Where we are
 
 | Done | Notes |
 |---|---|
-| Azure setup | `rg-picar-os` / `picar-os-ai-042c` (francecentral). The only deployment is `picar-vla` (gpt-6.1-terra). Azure Maps is **not** created. |
+| Azure setup | `rg-picar-os` / `picar-os-ai-042c` (francecentral). The only deployment is `picar-vla` (gpt-6.1-terra). Azure Maps: `picar-os-maps-042c` was created later on 2026-12-03 (place search not yet re-tested). |
 | RouteGuard code | Tracker, mission state machine, decision modes A/B/C, gateway, fusion model, evaluation harness. |
 | Teleop dataset pipeline | Phone Record button, keyboard script, LeRobot v3 converter. |
 | False "charging" bug fixed | Charging is now inferred from voltage and confirmed by load-aware checks. |

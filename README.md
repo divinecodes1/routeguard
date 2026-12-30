@@ -110,9 +110,9 @@ Azure for Students **can't pay for Claude**: Microsoft requires a pay-as-you-go 
 | Resource group | `rg-picar-os` | France Central |
 | Azure AI services (Speech, Vision, OpenAI) | `picar-os-ai-042c` | France Central, S0 |
 | Model deployment (Driver, VLA pilot, RouteGuard mode B) | `picar-vla` = `gpt-6.1-terra` | 100K tokens/min. The only deployment: the earlier `picar-brain` (`gpt-5.4-mini`) was deleted, so there is no second Azure model to fall back to |
-| Azure Maps | **not provisioned** | Creating it needs the Maps terms accepted (`az maps account create -n <name> -g rg-picar-os --sku G2 --kind Gen2 --accept-tos`); until then place search and walking routes use the offline fallback |
+| Azure Maps | `picar-os-maps-042c` | Global, Gen2 (G2). Created later on 2026-12-03; France Central is not offered for Maps. To re-create it: `az maps account create -n <name> -g rg-picar-os --sku G2 --kind Gen2 --accept-tos` |
 
-Tested live on 2026-12-03 through PiCar OS's own clients: speech synthesis and recognition, scene captioning, the VLA pilot and a driver tool call on `picar-vla`. Place search was tested only on the earlier, deleted Maps account.
+Tested live on 2026-12-03 through PiCar OS's own clients: speech synthesis and recognition, scene captioning, the VLA pilot and a driver tool call on `picar-vla`. Place search was tested only on the earlier, deleted Maps account; press Garage › Cloud › **Test maps** to check the new one.
 
 **Costs:** everything is pay-per-use from the student credit. Watch it at [portal.azure.com](https://portal.azure.com) › Cost Management. Cost-saving switches: *AI brain* → Offline, *Speak with the Azure voice* off, *Describe scenes with Azure Vision* off. To delete everything: `az group delete -n rg-picar-os`. PiCar then falls back to its offline agents.
 
@@ -147,7 +147,7 @@ The top bar shows a live **battery level** (percentage, with a fill gauge and a 
 ## GPS navigation
 
 * **Phone as the GPS:** on the Map tab, turn on *Share this phone's GPS* (HTTPS address). If the phone rides on the car, also turn on *Phone is mounted on the car* so its compass gives the car's heading. Without that, heading comes from GPS course over ground while the car is moving.
-* **USB GPS module** (e.g. u-blox NEO-6M/M8N): plug it in. `gps_source = auto` detects NMEA on `/dev/ttyUSB*` and `/dev/ttyACM*`. For the Pi's UART, set `gps_source = serial`.
+* **USB GPS module** (e.g. u-blox NEO-6M/M8N): plug it in. `gps_source = auto` detects NMEA on `/dev/ttyUSB*`, `/dev/ttyACM*` and the Robot HAT's UART port (`/dev/ttyAMA0`, needs `dtparam=uart0=on` in `config.txt`).
 * **Missions:** tap the map to add waypoints, then **Go**. Use **Save spot** to name places, then say "go home" or tap **Go** on a saved place.
 * **Limits:** GPS is accurate to a few metres and works outdoors only. Navigate mode refuses fixes worse than ±25 m and counts a waypoint as reached within 4 m (adjustable).
 * **Simulation:** `./run.sh --simulate` starts a simulated GPS at Stanford that moves with the car's commands, so you can test missions on a desk.
@@ -264,7 +264,7 @@ log (`data/routeguard/<session>/`).
 | [evaluation/README.md](evaluation/README.md) | Q1–Q5 evaluation, result files, reporting rules |
 | [docs/presentation/OUTLINE.md](docs/presentation/OUTLINE.md) | Presentation outline; every number is a placeholder pointing at its result file |
 | [docs/AI_TOOL_STATEMENT.md](docs/AI_TOOL_STATEMENT.md) | Draft statement on AI tool use (team sections to complete) |
-| [docs/RouteGuard_Complete_Project_Proposal.pdf](docs/RouteGuard_Complete_Project_Proposal.pdf) | Proposal, revision 4 (§10 still names gpt-5.4-mini for mode B; the deployed model is gpt-6.1-terra) |
+| [docs/RouteGuard_Complete_Project_Proposal.pdf](docs/RouteGuard_Complete_Project_Proposal.pdf) | Proposal, revision 4 (corrected 30 December 2026: PiCar OS version and the mode B model) |
 
 ## Security: PIN and host names
 
@@ -333,8 +333,8 @@ picar_os/
   settings.py    validated, persisted settings (data/settings.json)
   system.py      Pi health, photos, power
   server.py      Flask API, HTTP + HTTPS (self-signed cert in data/tls/)
-  fusion.py      EKF pose estimate (commanded motion + GPS + compass) - written, not yet wired into the brain
-  mapping.py     sonar occupancy grid ("miniature lidar") - written, not yet wired into the brain
+  fusion.py      EKF pose estimate (commanded motion + GPS + compass) - tested, not yet wired into the brain
+  mapping.py     sonar occupancy grid ("miniature lidar") - tested, not yet wired into the brain
   routeguard/    RouteGuard course project: contract, tracker, mission, rules, cloud client, inspector, mode (PiCar OS adapter)
 training/        RouteGuard dataset, training, IMX500 export, thresholds
 cloud/           RouteGuard gateway (modes B/C) and fusion model

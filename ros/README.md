@@ -38,7 +38,7 @@ ros2 topic pub --once /picar/estop std_msgs/msg/Bool "{data: true}"
 
 Parameters (`python picar_bridge.py --ros-args -p name:=value`): `base_url` (default `http://127.0.0.1:8080`),
 `state_hz` 10, `image_hz` 5 (0 = no camera topic), `camera` front|rear, `cmd_timeout` 0.5 s,
-`wheelbase` 0.12 m and `max_speed_mps` 0.45 (both estimates: measure your car and set them for accurate
+`wheelbase` 0.095 m (the value PiCar OS uses) and `max_speed_mps` 0.45 (both estimates: measure your car and set them for accurate
 `/cmd_vel` turning). If PiCar OS has a PIN, `export PICAR_OS_PIN=...` first.
 
 ## Topics

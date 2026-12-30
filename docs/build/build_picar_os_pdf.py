@@ -5,6 +5,7 @@ Run:  python3 docs/build/build_picar_os_pdf.py
 Version, line counts and test counts are read from the code at build time so the
 PDF cannot drift from the repository. Prose mirrors README.md - edit both together.
 """
+import os
 import re
 from pathlib import Path
 
@@ -25,7 +26,8 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = str(ROOT / "docs" / "PiCar_OS_Documentation.pdf")
 
 # ── Fonts (DejaVu covers → ≤ ≥ ± and box drawing; Helvetica does not) ──
-_FD = "/usr/share/fonts/truetype/dejavu/"
+# apt package fonts-dejavu, or point DEJAVU_DIR at a folder with the five .ttf files
+_FD = os.environ.get("DEJAVU_DIR", "/usr/share/fonts/truetype/dejavu").rstrip("/") + "/"
 for _name, _file in [("DejaVuSans", "DejaVuSans.ttf"), ("DejaVuSans-Bold", "DejaVuSans-Bold.ttf"),
                      ("DejaVuSans-Oblique", "DejaVuSans-Oblique.ttf"),
                      ("DejaVuSans-BoldOblique", "DejaVuSans-BoldOblique.ttf"),
@@ -44,13 +46,17 @@ def _lines(p: Path) -> int:
 VERSION = re.search(r'__version__\s*=\s*"([^"]+)"',
                     (ROOT / "picar_os" / "__init__.py").read_text()).group(1)
 PY_FILES = sorted((ROOT / "picar_os").glob("*.py"))
+RG_FILES = sorted((ROOT / "picar_os" / "routeguard").glob("*.py"))
 WEB_FILES = [ROOT / "web" / n for n in ("app.js", "style.css", "index.html", "scene.js")]
-PY_LINES = sum(_lines(p) for p in PY_FILES)
+PY_LINES = sum(_lines(p) for p in PY_FILES + RG_FILES)
 ALL_LINES = PY_LINES + sum(_lines(p) for p in WEB_FILES)
-TESTS = {p.name: len(re.findall(r"^\s+def test_", p.read_text(), re.M))
+# test functions, in classes and at module level (pytest reports more: parametrised tests run several times)
+TESTS = {p.name: len(re.findall(r"^\s*def test_", p.read_text(encoding="utf-8"), re.M))
          for p in sorted((ROOT / "tests").glob("test_*.py"))}
 N_TESTS = sum(TESTS.values())
 LN = {p.name: _lines(p) for p in PY_FILES + WEB_FILES}
+RG_LINES = sum(_lines(p) for p in RG_FILES)
+DATE = "December 2026"
 
 # ── Colour palette ─────────────────────────────────────────────────
 NAVY    = colors.HexColor("#0d1f3c")
@@ -183,7 +189,7 @@ story += [
     P("Autonomous-driving stack, AI agent and phone app", "subtitle"),
     P("for the SunFounder PiCar-X v2.0 on Raspberry Pi 5", "subtitle"),
     Spacer(1, 0.4*cm),
-    P(f"Version {VERSION}  ·  November 2026", "version"),
+    P(f"Version {VERSION}  ·  {DATE}", "version"),
     HR(),
     Spacer(1, 0.3*cm),
     P("PiCar OS is a complete operating layer for the PiCar-X that lets you talk to "
@@ -193,18 +199,18 @@ story += [
       "body"),
     P("Related documents: <b>docs/RESEARCH.md</b> (design rationale and literature) and "
       "<b>docs/RouteGuard_Complete_Project_Proposal.pdf</b> (the ASE-M-2 course project that "
-      "builds on this stack and adds IMX500 on-camera detection).", "bodyg"),
+      "builds on this stack with its own IMX500 detector).", "bodyg"),
     Spacer(1, 0.6*cm),
 ]
 
 # Stats grid
 stats_data = [
-    [Paragraph(f"<b>{ALL_LINES:,}</b><br/><font size='8' color='#808080'>lines of code</font>", ParagraphStyle("sv", fontName="DejaVuSans-Bold", fontSize=18, leading=22, alignment=TA_CENTER)),
-     Paragraph(f"<b>{PY_LINES:,}</b><br/><font size='8' color='#808080'>Python lines</font>", ParagraphStyle("sv", fontName="DejaVuSans-Bold", fontSize=18, leading=22, alignment=TA_CENTER)),
-     Paragraph("<b>7</b><br/><font size='8' color='#808080'>specialist agents</font>", ParagraphStyle("sv", fontName="DejaVuSans-Bold", fontSize=18, leading=22, alignment=TA_CENTER)),
-     Paragraph("<b>5</b><br/><font size='8' color='#808080'>autopilot modes</font>", ParagraphStyle("sv", fontName="DejaVuSans-Bold", fontSize=18, leading=22, alignment=TA_CENTER)),
-     Paragraph(f"<b>{N_TESTS}</b><br/><font size='8' color='#808080'>unit tests</font>", ParagraphStyle("sv", fontName="DejaVuSans-Bold", fontSize=18, leading=22, alignment=TA_CENTER)),
-     Paragraph("<b>20 Hz</b><br/><font size='8' color='#808080'>control loop</font>", ParagraphStyle("sv", fontName="DejaVuSans-Bold", fontSize=18, leading=22, alignment=TA_CENTER))],
+    [Paragraph(f"<b>{ALL_LINES:,}</b><br/><font size='8' color='#808080'>lines of code</font>", ParagraphStyle("sv", fontName="DejaVuSans-Bold", fontSize=15, leading=19, alignment=TA_CENTER)),
+     Paragraph(f"<b>{PY_LINES:,}</b><br/><font size='8' color='#808080'>Python lines</font>", ParagraphStyle("sv", fontName="DejaVuSans-Bold", fontSize=15, leading=19, alignment=TA_CENTER)),
+     Paragraph("<b>8</b><br/><font size='8' color='#808080'>specialist agents</font>", ParagraphStyle("sv", fontName="DejaVuSans-Bold", fontSize=15, leading=19, alignment=TA_CENTER)),
+     Paragraph("<b>5</b><br/><font size='8' color='#808080'>autopilot modes</font>", ParagraphStyle("sv", fontName="DejaVuSans-Bold", fontSize=15, leading=19, alignment=TA_CENTER)),
+     Paragraph(f"<b>{N_TESTS}</b><br/><font size='8' color='#808080'>unit tests</font>", ParagraphStyle("sv", fontName="DejaVuSans-Bold", fontSize=15, leading=19, alignment=TA_CENTER)),
+     Paragraph("<b>20 Hz</b><br/><font size='8' color='#808080'>control loop</font>", ParagraphStyle("sv", fontName="DejaVuSans-Bold", fontSize=15, leading=19, alignment=TA_CENTER))],
 ]
 stat_tbl = Table(stats_data, colWidths=[W/6]*6)
 stat_tbl.setStyle(TableStyle([
@@ -237,12 +243,12 @@ arch_text = (
     "──────────────────────────────────────────────────────────────\n"
     "AI agent (Claude / Azure OpenAI / offline)\n"
     "  tools: look · drive(≤5 s) · set_autopilot · navigate_to · say …\n"
-    "Behaviours — Manual · Explore · Line · Lane-keep · Follow · Navigate\n"
+    "Behaviours — Manual · Explore · Line · Lane · Follow · Navigate · VLA · RouteGuard\n"
     "Safety (brain.py, 20 Hz):\n"
-    "  traffic rules → collision guard → edge guard → E-STOP → watchdogs\n"
-    "Perception — SSD-MobileNet (Pi CPU) · lane · face/colour · thermal governor\n"
-    "Sensors — IMX500 camera · ultrasonic · grayscale · battery · GPS\n"
-    "Voice — Vosk wake-word (offline) · Piper TTS · espeak fallback\n"
+    "  traffic rules → collision → edge → E-STOP · watchdogs · sensor health\n"
+    "Perception — SSD-MobileNet (IMX500) · lane · face/colour · thermal governor\n"
+    "Sensors — front + rear camera · ultrasonic · grayscale · battery · GPS\n"
+    "Voice — push-to-talk (Vosk, offline) · Piper TTS · espeak fallback\n"
     "──────────────────────────────────────────────────────────────"
 )
 story.append(Code(arch_text))
@@ -275,8 +281,11 @@ story.append(Code("./install_service.sh                 # install systemd unit\n
 story.append(note("<b>Note:</b> Only one program can use the camera and motors at a time. "
                   "Stop picar-os before running SunFounder's own examples.", LTORANGE, ORANGE))
 story += section_title("Optional PIN")
-story.append(Code("PICAR_OS_PIN=1234 ./run.sh"))
-story.append(P("To require a PIN for all control actions from anyone on your Wi-Fi.", "bodyg"))
+story.append(Code("PICAR_OS_PIN=<pin> ./run.sh            # 6 or more digits"))
+story.append(P("Without a PIN anyone on your Wi-Fi can drive the car. With one, every control action needs it, except "
+               "turning the E-stop on. 5 different wrong PINs from one address lock it out for 60 s. The app only "
+               "answers requests addressed to an IP address or a local host name; allow others with "
+               "PICAR_OS_ALLOWED_HOSTS (see README.md).", "bodyg"))
 
 # ─── 3. AI Agent ───
 story += header_rule("AI Agent", "INTELLIGENCE")
@@ -303,7 +312,7 @@ story.append(Code("explore · follow me · follow the red ball · follow the lin
 story += section_title("Ways to talk to it")
 story.append(mk_table(
     ["Where", "How"],
-    [["Near the car", "Say \"Hey car, explore the room\" — recognition runs offline on USB microphone, muted while car speaks."],
+    [["Near the car", "Turn on voice input and output (Garage › Settings), press Talk and say \"explore the room\". Recognition runs offline on the USB microphone, muted while the car speaks. Voice is off by default; always-on \"hey car\" listening is a separate opt-in."],
      ["Phone", "Tap the mic in the AI tab or Ask PiCar on the Drive tab (HTTPS address required)."],
      ["Typing", "Type in the AI tab, or tap a quick-prompt chip."]],
     [3*cm, W-3*cm]
@@ -314,13 +323,14 @@ story += section_title("Agent team")
 story.append(mk_table(
     ["Agent", "Job", "Runs on"],
     [
-        ["Driver", "Talks with you, plans and delegates", "Azure OpenAI gpt-5.4-mini (picar-brain), or Claude, or offline"],
-        ["Perception", "Objects, people, signs, lanes, scene descriptions, OCR", "SSD-MobileNet on Pi + Azure Vision"],
+        ["Driver", "Talks with you, plans and delegates", "Azure OpenAI gpt-6.1-terra (picar-vla), or Claude, or offline"],
+        ["Perception", "Objects, people, signs, lanes, scene descriptions, OCR", "SSD-MobileNet on the IMX500 (Pi CPU fallback) + Azure Vision"],
         ["Navigator", "GPS, saved places, place search, walking routes, missions", "Phone/USB GPS + Azure Maps"],
-        ["Voice", "\"Hey car\" wake word, speech recognition, speaking", "Vosk (offline) + Azure Speech, Piper fallback"],
+        ["Voice", "Push-to-talk (optional \"hey car\" wake word), speech recognition, speaking", "Vosk (offline) + Azure Speech, Piper fallback"],
         ["Safety", "Collision, edge, traffic and E-stop layers", "Deterministic code at 20 Hz — no agent can override"],
         ["Energy", "Battery level, charging, protection", "Battery monitor on Pi"],
         ["Scout", "Explores autonomously, photographs new things, reports back", "Explore autopilot + Azure Vision (or on-car detector)"],
+        ["Pilot (VLA)", "Drives to goals it can see (\"drive to the door\")", "Azure OpenAI or Claude as the action model, safety layers on top"],
     ],
     [2.4*cm, 5.8*cm, W-8.2*cm]
 ))
@@ -328,13 +338,13 @@ story.append(mk_table(
 # ─── 5. Azure ───
 story += header_rule("Azure Integration", "CLOUD")
 story.append(P("Works with an Azure for Students subscription. The Driver agent runs on "
-               "Azure OpenAI gpt-5.4-mini. Azure's AI services provide speech, vision and maps.", "body"))
+               "Azure OpenAI gpt-6.1-terra. Azure's AI services provide speech, vision and maps.", "body"))
 story += section_title("Services")
 story.append(mk_table(
     ["Service", "What PiCar uses it for", "Fallback"],
     [
         ["Azure AI Speech",
-         "Natural neural voice (en-US-GuyNeural, en-IN-PrabhatNeural). After offline wake word, command is transcribed by Azure for far greater accuracy.",
+         "Natural neural voice (en-US-GuyNeural, en-IN-PrabhatNeural). After you press Talk (or say the optional wake word), Azure transcribes the command, which is far more accurate.",
          "Piper / espeak voice, Vosk recognition"],
         ["Azure AI Vision (Image Analysis 4.0)",
          "Scene captions, details, objects, reading signs (OCR) for 'what do you see', 'read the sign' and Scout.",
@@ -348,14 +358,14 @@ story.append(mk_table(
     ],
     [3.6*cm, 6.4*cm, W-10*cm]
 ))
-story += section_title("Provisioned resources (2026-11-11)")
+story += section_title("Provisioned resources (2026-12-03)")
 story.append(mk_table(
     ["Resource", "Name", "Region / SKU"],
     [
-        ["Resource group", "picar-rg", "France Central"],
-        ["Azure AI services (Speech, Vision, OpenAI)", "picar-ai-d5bfd6", "France Central, S0"],
-        ["Model deployment (Driver brain)", "picar-brain = gpt-5.4-mini 2026-03-17", "GlobalStandard, 50 K tokens/min"],
-        ["Azure Maps", "picar-maps-d5bfd6", "Global, Gen2"],
+        ["Resource group", "rg-picar-os", "France Central"],
+        ["Azure AI services (Speech, Vision, OpenAI)", "picar-os-ai-042c", "France Central, S0"],
+        ["Model deployment (Driver, VLA pilot, RouteGuard mode B)", "picar-vla = gpt-6.1-terra", "100 K tokens/min, the only deployment"],
+        ["Azure Maps", "picar-os-maps-042c", "Global, Gen2; place search not yet re-tested on it"],
     ],
     [4.8*cm, 5.4*cm, W-10.2*cm]
 ))
@@ -365,7 +375,7 @@ story.append(note("Keys are stored only on the Pi (<font face='DejaVuSansMono' s
                   "AZURE_VISION_KEY and AZURE_MAPS_KEY also work."))
 story.append(note("<b>Deprecation:</b> Azure AI Vision Image Analysis 4.0 retires 25 Sep 2028. "
                   "PiCar falls back to the on-car detector. "
-                  "To delete all Azure resources: <font face='DejaVuSansMono' size='9'>az group delete -n picar-rg</font>",
+                  "To delete all Azure resources: <font face='DejaVuSansMono' size='9'>az group delete -n rg-picar-os</font>",
                   LTORANGE, ORANGE))
 story.append(P("Choose the brain in <b>Garage › Cloud › AI brain</b>: "
                "Auto, Azure, Claude or Offline.", "body"))
@@ -380,6 +390,8 @@ story.append(mk_table(
         ["Lane Keep", "Follows a dark lane line with the camera (tilted down), using a PID controller on offset and angle."],
         ["Follow Face / Colour", "Tracks the target with pan and tilt, steers toward it and maintains the set follow distance."],
         ["Navigate", "Drives through GPS waypoints, with obstacle avoidance taking over when something is in the way."],
+        ["VLA pilot", "Drives to a goal given in plain words, using a hosted vision-language model (about 1 step per second). No fresh plan means stop. Demo-grade."],
+        ["RouteGuard mission", "Courier run from Station A to Station B for the course project. See docs/ROUTEGUARD.md."],
     ],
     [4*cm, W-4*cm]
 ))
@@ -389,7 +401,7 @@ story.append(note("<b>Traffic rules</b> (autopilot only): stops for 2.5 s at a s
 # ─── 7. Safety layers ───
 story += header_rule("Safety Layers", "SAFETY")
 story.append(P("Applied in order on every 20 Hz tick, for every mode including the AI. "
-               "Highest priority = last in the stack.", "bodyg"))
+               "Of layers 1–4, the later one wins. Layers 5 and 6 run alongside them.", "bodyg"))
 story.append(mk_table(
     ["Layer", "Name", "Description"],
     [
@@ -398,11 +410,16 @@ story.append(mk_table(
         ["3", "Edge guard", "If grayscale sensors see 'air', car backs off. Take Air sample in Calibrate tab first."],
         ["4", "Emergency stop", "Red button in UI, or Space on keyboard. Also cancels the AI agent. Overrides everything."],
         ["5", "Watchdogs", "Manual driving stops if no joystick update for 0.6 s. AI moves limited to 5 s each."],
+        ["6", "Sensor health", "No ultrasonic reading: only Manual may move forward, capped at 30%. Object detector silent (traffic rules on) or front camera frozen for 2 s: autopilot capped at 20% with a warning."],
     ],
     [1.6*cm, 3.5*cm, W-5.1*cm]
 ))
 story.append(P("Each intervention is shown on screen with a reason, logged under "
                "Autopilot › Decisions, optionally spoken, and reported back to the AI agent.", "bodyg"))
+story.append(note("<b>Motor fail-safe:</b> the Robot HAT keeps the motors at their last speed if software stops, so the "
+                  "motor controller is reset when the control loop freezes (1.5 s while moving, 8 s at any time), when "
+                  "PiCar OS exits for any reason, and when the Pi boots. A systemd watchdog covers a frozen process. "
+                  "Run ./install_service.sh to install it; stop the motors by hand with python3 tools/motor_stop.py."))
 
 # ─── 8. Battery ───
 story += header_rule("Battery & Power", "POWER MANAGEMENT")
@@ -426,7 +443,8 @@ story.append(note("<b>Pack:</b> 2 × 18650 Li-ion, 2000 mAh, 14.8 Wh, 8.4 V full
 story += header_rule("GPS Navigation", "NAVIGATION")
 for b in [
     "<b>Phone as GPS:</b> on the Map tab, turn on <i>Share this phone's GPS</i> (HTTPS address). If phone rides on the car, enable <i>Phone is mounted on the car</i> for heading.",
-    "<b>USB GPS module</b> (e.g. u-blox NEO-6M/M8N): plug it in. gps_source = auto detects NMEA on /dev/ttyUSB* and /dev/ttyACM*.",
+    "<b>USB GPS module</b> (e.g. u-blox NEO-6M/M8N): plug it in. gps_source = auto detects NMEA on /dev/ttyUSB*, /dev/ttyACM* and the Robot HAT's UART port (/dev/ttyAMA0).",
+    "<b>Heading without a compass:</b> learned by comparing the commanded path with the GPS path; it needs about 4 m of driving first.",
     "<b>Missions:</b> tap the map to add waypoints, then Go. Use Save spot to name places, then say 'go home' or tap Go.",
     "<b>Accuracy:</b> GPS is accurate to a few metres, outdoors only. Navigate refuses fixes worse than ±25 m; a waypoint is reached within 4 m (adjustable).",
     "<b>Simulation:</b> ./run.sh --simulate starts a simulated GPS at Stanford that moves with the car's commands.",
@@ -442,7 +460,7 @@ story.append(mk_table(
     [
         ["agent.py",        f"{LN['agent.py']:,}",  "Claude tool-use agent, offline intent parser, memory, conversation log"],
         ["server.py",       f"{LN['server.py']:,}",  "Flask API server, HTTP :8080 and HTTPS :8443 (self-signed cert in data/tls/)"],
-        ["speech.py",       f"{LN['speech.py']:,}",  "Piper/espeak speech queue, Vosk 'hey car' offline listener"],
+        ["speech.py",       f"{LN['speech.py']:,}",  "Piper/espeak speech queue, Vosk offline listener (push-to-talk, optional 'hey car')"],
         ["brain.py",        f"{LN['brain.py']:,}",  "20 Hz control loop: sense → behave → safety layers → act; battery policy; telemetry"],
         ["modes.py",        f"{LN['modes.py']:,}",  "All autopilot behaviours + PID + GPS navigation + AI manoeuvres"],
         ["battery.py",      f"{LN['battery.py']:,}",  "State of charge, load-sag learning, charging/full detection, estimates, history"],
@@ -450,11 +468,17 @@ story.append(mk_table(
         ["azure.py",        f"{LN['azure.py']:,}",  "Azure Speech (TTS/STT), Vision (Image Analysis 4.0), Maps (geocode, walking routes)"],
         ["perception.py",   f"{LN['perception.py']:,}",  "SSD-MobileNet detector, lane detector, face/colour tracking, thermal governor"],
         ["hardware.py",     f"{LN['hardware.py']:,}",  "Picarx wrapper: I2C lock, change-only writes, sonar thread, calibration"],
-        ["fusion.py",       f"{LN['fusion.py']:,}",  "EKF pose estimate: commanded motion + GPS + compass, chi-square GPS gating. Written, not yet wired into the brain or tested"],
-        ["camera.py",       f"{LN['camera.py']:,}",  "Picamera2 capture; MJPEG only while a client is watching"],
+        ["fusion.py",       f"{LN['fusion.py']:,}",  "EKF pose estimate: commanded motion + GPS + compass, chi-square GPS gating. Tested, not yet wired into the brain"],
+        ["camera.py",       f"{LN['camera.py']:,}",  "Picamera2 capture by sensor model (front IMX500, rear OV5647 on demand), stall recovery; MJPEG only while watched"],
+        ["vla.py",          f"{LN['vla.py']:,}",  "VLA pilot: camera + instruction → action chunks (Azure OpenAI / Claude), episode recording"],
+        ["teleop_recorder.py", f"{LN['teleop_recorder.py']:,}",  "Records hand-driven episodes (frames, sensors, commands) as training data"],
+        ["gpsheading.py",   f"{LN['gpsheading.py']:,}",  "Heading learned from GPS and commanded motion, without a compass"],
+        ["floorcal.py",     f"{LN['floorcal.py']:,}",  "Floor-sensor calibration: samples, line and edge thresholds, undo"],
+        ["failsafe.py",     f"{LN['failsafe.py']:,}",  "Motor fail-safe: control-loop watchdog and motor controller reset"],
+        ["routeguard/",     f"{RG_LINES:,}",  "Course project: contract, tracker, mission, rules, cloud client, inspector, PiCar OS mode"],
         ["settings.py",     f"{LN['settings.py']:,}",  "Validated, persisted settings (data/settings.json)"],
         ["azure_brain.py",  f"{LN['azure_brain.py']:,}",  "Driver agent on Azure OpenAI — same tools as Claude driver, v1 Chat Completions"],
-        ["mapping.py",      f"{LN['mapping.py']:,}",  "Sonar occupancy grid (log-odds, \"miniature lidar\"). Written, not yet wired into the brain or tested"],
+        ["mapping.py",      f"{LN['mapping.py']:,}",  "Sonar occupancy grid (log-odds, \"miniature lidar\"). Tested, not yet wired into the brain"],
         ["scout.py",        f"{LN['scout.py']:,}",  "Scout agent: autonomous exploration with observations, photos and spoken report"],
         ["vision.py",       f"{LN['vision.py']:,}",  "Face (Haar cascade) and colour (HSV) detectors"],
         ["system.py",       f"{LN['system.py']:,}",  "Pi health (temperature, throttle), photos, power"],
@@ -462,7 +486,7 @@ story.append(mk_table(
         ["__init__.py",     f"{LN['__init__.py']:,}",    f"Version string (__version__ = '{VERSION}')"],
         ["__main__.py",     f"{LN['__main__.py']:,}",    "Entry point: python3 -m picar_os"],
     ],
-    [3*cm, 1.4*cm, W-4.4*cm]
+    [3.7*cm, 1.4*cm, W-5.1*cm]
 ))
 story += section_title("Web app — web/")
 story.append(mk_table(
@@ -487,22 +511,26 @@ story.append(mk_table(
         ["data/battery_history.json", "Battery charge history, survives restarts"],
         ["data/tls/cert.pem, key.pem", "Self-signed cert for HTTPS :8443"],
         ["docs/RESEARCH.md",      "Literature and design rationale"],
-        ["tests/test_picar_os.py", f"{TESTS['test_picar_os.py']} hardware-free tests: modes, safety, GPS, perception, agent, API, battery"],
-        ["tests/test_azure.py",   f"{TESTS['test_azure.py']} Azure service and agent-team tests (mocked)"],
-        ["tests/test_azure_brain.py", f"{TESTS['test_azure_brain.py']} Azure Driver brain tests (mocked)"],
+        ["docs/ARCHITECTURE.md, docs/ROUTEGUARD.md", "System architecture; RouteGuard runbook, API and safety rules"],
+        ["docs/RELEASE_CHECKLIST.md", "On-car checks to run after updating"],
+        ["tests/", f"{N_TESTS} hardware-free test functions in {len(TESTS)} files (cloud and model calls mocked)"],
+        ["training/, cloud/, evaluation/", "RouteGuard dataset and training tools, gateway and fusion model, Q1–Q5 evaluation"],
+        ["ros/", "ROS 2 Jazzy bridge over the local HTTP API"],
         ["docs/RouteGuard_Complete_Project_Proposal.pdf", "ASE-M-2 course project proposal (built by docs/build/build_routeguard_pdf.py)"],
         ["docs/ASE_M100_project_work.pdf", "Course brief: project requirements and grading"],
         ["picar-os.service",      "systemd unit file"],
-        ["install_service.sh",    "Installs the systemd unit"],
+        ["install_service.sh",    "Installs the systemd units, including the motor fail-safe"],
+        ["services.sh",           "start | stop | restart | status | logs for PiCar OS and the ROS bridge"],
         ["run.sh",                "Launch script"],
-        ["requirements.txt",      "anthropic>=1.0 (rest comes from SunFounder stack)"],
+        ["requirements.txt",      "Python packages with tested version bounds (cameras, motors and voice come from the system and SunFounder)"],
     ],
     [5.5*cm, W-5.5*cm]
 ))
 story += section_title("Hardware notes")
 for b in [
     "<b>Cooling:</b> Pi 5 needs a fan or heatsink. Perception runs at 3 Hz, or 8 Hz while autopilot or the AI needs vision. The thermal governor caps it at 4 Hz above 78 °C, and above 83 °C drops to 1 Hz and pauses object detection. Fit the official Active Cooler for full vision.",
-    "<b>Camera:</b> Raspberry Pi AI Camera (Sony IMX500), used by PiCar OS as a plain camera through Picamera2; object detection runs on the Pi CPU. RouteGuard moves detection onto the IMX500.",
+    "<b>Camera:</b> Raspberry Pi AI Camera (Sony IMX500), facing forward. Object detection runs on the sensor itself (stock SSD-MobileNetV2), with the Pi CPU as fallback. RouteGuard loads its own YOLO11n network there instead.",
+    "<b>Rear camera:</b> an OV5647 facing backwards. It runs only while someone watches it; the Drive view switches to it when reversing.",
     "<b>Battery switch:</b> if battery reads 0 V the app shows OFF. Motors, servos, speaker amplifier and ultrasonic sensor won't work on USB power alone.",
     "<b>Calibration:</b> Garage › Calibrate (servo trims, motor direction, floor sensors). Writes /opt/picar-x/picar-x.conf — the same file SunFounder's scripts use.",
 ]:
@@ -510,7 +538,8 @@ for b in [
 
 # ─── 11. REST API ───
 story += header_rule("REST API", "HTTP API")
-story.append(P("Served on HTTP :8080 and HTTPS :8443. Phone microphone, GPS and compass require HTTPS.", "bodyg"))
+story.append(P("Served on HTTP :8080 and HTTPS :8443. Phone microphone, GPS and compass require HTTPS. "
+               "Control requests must be JSON from the app's own origin and at most 1 MiB.", "bodyg"))
 story.append(mk_table(
     ["Method", "Path", "Purpose"],
     [
@@ -530,11 +559,13 @@ story.append(mk_table(
         ["POST",     "/api/cloud/test",            '{"service": "speech|vision|maps"}'],
         ["GET",      "/api/agents",                "Status of every agent in the team"],
         ["GET/POST", "/api/scout",                 '{"action": "start", "minutes": 3} / {"action": "stop"}'],
+        ["GET/POST", "/api/vla",                   'VLA pilot: {"action": "start", "instruction": "drive to the door"} / {"action": "stop"}'],
+        ["GET/POST", "/api/routeguard/…",          "RouteGuard mission: status, start, stop, mode, token, events (docs/ROUTEGUARD.md)"],
         ["GET",      "/api/maps/search?q=",        "Azure Maps place search near the car"],
         ["POST",     "/api/maps/route",            "Walking route via Azure Maps → appended to mission"],
         ["POST",     "/api/battery/charge_mode",   '{"on": true} — enter/exit charge mode'],
         ["POST",     "/api/battery/return_home",   'Drive to saved place "charger" or "home" by GPS'],
-        ["GET",      "/stream.mjpg",               "MJPEG camera stream — active only while a client is watching"],
+        ["GET",      "/stream.mjpg",               "MJPEG camera stream — active only while a client is watching; ?cam=rear for the rear camera"],
         ["GET",      "/snapshot.jpg",              "Single camera JPEG snapshot"],
     ],
     [2.3*cm, 4.6*cm, W-6.9*cm]
@@ -542,14 +573,16 @@ story.append(mk_table(
 
 # ─── 12. Development ───
 story += header_rule("Development", "DEVELOPMENT")
-story.append(Code(f"# Run the {N_TESTS} hardware-free unit tests (Azure calls are mocked)\n"
-                  "python3 -m unittest discover tests\n\n"
+story.append(Code("# Run the hardware-free tests (cloud and model calls are mocked)\n"
+                  "python3 -m venv --system-site-packages ~/.venvs/picar-test\n"
+                  "~/.venvs/picar-test/bin/pip install -r requirements-dev.txt\n"
+                  "~/.venvs/picar-test/bin/python -m pytest\n\n"
                   "# UI development without hardware\n"
-                  "./run.sh --simulate --port 8090"))
-story.append(note("<b>Dependency:</b> <font face='DejaVuSansMono' size='9'>anthropic>=1.0</font> "
-                  "(via <font face='DejaVuSansMono' size='9'>pip3 install --user --break-system-packages -r requirements.txt</font>). "
-                  "Everything else ships with SunFounder's stack: picamera2, opencv, numpy, flask, "
-                  "tflite-runtime, vosk, sounddevice, piper-tts, pyserial."))
+                  "./run.sh --simulate --port 8090 --https-port 0"))
+story.append(note("<b>Dependencies:</b> requirements.txt "
+                  "(install with <font face='DejaVuSansMono' size='9'>pip3 install --user --break-system-packages -r requirements.txt</font>). "
+                  "The rest comes from Raspberry Pi OS and SunFounder's installers: picamera2, opencv, "
+                  "tflite-runtime, vosk, sounddevice, piper-tts."))
 
 # ── Build PDF ───────────────────────────────────────────────────────
 def on_page(canvas, doc):
@@ -563,7 +596,7 @@ def on_page(canvas, doc):
     # Footer
     canvas.setFillColor(GREY)
     canvas.setFont("DejaVuSans", 7.5)
-    canvas.drawString(2*cm, 0.5*cm, f"PiCar OS v{VERSION}  ·  November 2026  ·  Raspberry Pi 5 / SunFounder PiCar-X v2.0")
+    canvas.drawString(2*cm, 0.5*cm, f"PiCar OS v{VERSION}  ·  {DATE}  ·  Raspberry Pi 5 / SunFounder PiCar-X v2.0")
     canvas.drawRightString(A4[0]-2*cm, 0.5*cm, f"Page {doc.page}")
     canvas.setStrokeColor(MIDGREY)
     canvas.setLineWidth(0.3)

@@ -22,7 +22,7 @@ ASE-M-2 · RouteGuard · Winter Term 2026/27
 Claude Code ran in the project repository, partly as several agents working in parallel on
 separate files under one shared interface (`picar_os/routeguard/contract.py`). It wrote:
 
-- **PiCar OS 3** (the software base the proposal builds on): hardware wrapper, safety layers,
+- **PiCar OS 1.0.0** (the software base the proposal builds on; its internal builds were called "PiCar OS 3"): hardware wrapper, safety layers,
   modes, phone app, Azure integration, agents. **TEAM:** confirm which parts existed before the
   course and how they were reviewed.
 - **RouteGuard on-car runtime:** the shared contract, track filter, mission state machine,

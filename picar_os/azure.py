@@ -25,11 +25,11 @@ from html import escape
 import numpy as np
 import requests
 
-from . import secrets
+from . import __version__, secrets
 from .gps import haversine
 
 log = logging.getLogger(__name__)
-UA = "PiCarOS/2.2"
+UA = f"PiCarOS/{__version__}"
 MAPS = "https://atlas.microsoft.com"
 VOICES = ["en-US-GuyNeural", "en-US-JennyNeural", "en-US-AriaNeural", "en-US-DavisNeural",
           "en-US-AndrewMultilingualNeural", "en-US-AvaMultilingualNeural", "en-GB-RyanNeural",
