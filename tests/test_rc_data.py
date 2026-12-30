@@ -147,6 +147,30 @@ def test_recovery_with_stuck_release_does_not_hang_the_watchdog(fast):
         cam.stop()
 
 
+def test_stop_while_the_watchdog_starts_the_replacement_thread(fast):
+    """stop() used to join the replacement thread before it was started: RuntimeError, camera not released."""
+    starting = threading.Event()
+
+    class SlowStart(threading.Thread):
+        def start(self):
+            if self.name == "camera" and threading.current_thread().name.endswith("camera-watchdog"):
+                starting.set()
+                time.sleep(0.3)                    # stop() arrives in this gap
+            super().start()
+
+    stuck = HangingPicam(good=3)
+    cam = FakeCam([stuck])
+    with mock.patch.object(camera_mod.threading, "Thread", SlowStart):
+        cam.start()
+        try:
+            assert starting.wait(3.0), "the watchdog did not restart the capture"
+            cam.stop()
+        finally:
+            stuck.unblock.set()
+    assert stuck.closed and cam._picam is None
+    assert not cam._thread.is_alive() and not cam._watcher.is_alive()
+
+
 class JobQueuePicam(HangingPicam):
     """Fake that behaves like the real picamera2 when the sensor stops sending frames (seen on the
     car, Dec 2026): a capture that times out leaves its job queued, stop() queues behind it and waits

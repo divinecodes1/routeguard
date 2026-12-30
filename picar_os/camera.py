@@ -199,7 +199,8 @@ class Camera:
         self._wait_kw: dict = {}              # {"wait": CAPTURE_WAIT_S} for a real Picamera2 (set in _open)
         # stall watchdog: a capture thread belongs to one generation; bumping it abandons that thread
         self._gen = 0
-        self._life = threading.Lock()         # generation changes and the available flag go together
+        # generation changes, the available flag and thread starts go together (never held in a driver call)
+        self._life = threading.Lock()
         self._halt = threading.Event()
         self._watcher: threading.Thread | None = None
         self._opened_t = 0.0                  # monotonic time of the last successful open
@@ -232,19 +233,20 @@ class Camera:
 
     # --------------------------------------------------------------- lifecycle
     def start(self) -> None:
-        self._running = True
-        self._halt.clear()
-        self._thread = threading.Thread(target=self._run, args=(self._gen,), name="camera", daemon=True)
-        self._thread.start()
-        if not self.simulate:
-            self._watcher = threading.Thread(target=self._watch, name=f"{self.name}-camera-watchdog", daemon=True)
-            self._watcher.start()
+        with self._life:
+            self._running = True
+            self._halt.clear()
+            self._thread = threading.Thread(target=self._run, args=(self._gen,), name="camera", daemon=True)
+            self._thread.start()
+            if not self.simulate:
+                self._watcher = threading.Thread(target=self._watch, name=f"{self.name}-camera-watchdog", daemon=True)
+                self._watcher.start()
 
     def stop(self) -> None:
         """Stop capturing and release the camera; returns within a few seconds even if the driver hangs."""
-        self._running = False
-        self._halt.set()
-        with self._life:
+        with self._life:                      # waits for a thread start in progress: join() needs a started thread
+            self._running = False
+            self._halt.set()
             self._gen += 1                    # a capture thread stuck in the driver can no longer touch state
         for t in (self._thread, self._watcher):
             if t is not None and t is not threading.current_thread():
@@ -552,10 +554,11 @@ class Camera:
         what = "Camera" if self.name == "front" else f"{self.name.capitalize()} camera"
         self._publish_jpeg(_placeholder(f"{what} stalled - reconnecting", self.size))
         self._close()
-        if not self._running:
-            return
-        self._thread = threading.Thread(target=self._run, args=(gen,), name="camera", daemon=True)
-        self._thread.start()
+        with self._life:
+            if not self._running or gen != self._gen:
+                return                        # stopped meanwhile: don't start a thread stop() can't see
+            self._thread = threading.Thread(target=self._run, args=(gen,), name="camera", daemon=True)
+            self._thread.start()
 
     def _publish_jpeg(self, data: bytes) -> None:
         with self._cond:

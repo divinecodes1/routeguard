@@ -31,7 +31,8 @@ as `version` by `GET /api/state` and `GET /api/info`. Earlier internal builds ca
 - **Camera stall recovery.** A front or rear camera that stops delivering frames without an error is
   detected (no frame for 5 s; 60 s grace for the IMX500's first frame after opening), released and
   reopened automatically. `GET /api/state` reports `frame_age`, `stale`, `stalled` and `stalls` for both
-  cameras, and the Drive view shows "Front camera stalled - reconnecting".
+  cameras, and the Drive view shows "Front camera stalled - reconnecting". Stopping the app while the
+  watchdog restarts a camera no longer fails and always releases the camera.
 - **Frozen-camera speed cap.** If the front camera delivers no new frame for 2 s, is stalled, or (on the
   real car) is not open, autopilot modes are limited to 20 % speed, a warning event is raised and
   `camera_ok` is false in the telemetry. Vision results (objects, target, lane) are dropped after 1 s
