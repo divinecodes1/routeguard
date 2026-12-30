@@ -77,7 +77,7 @@ def process_scene(scene: io.Scene, out_dir: Path, steer_sign: float, fps_hint: f
         keep_idx, actions, act_mask, trajs, traj_mask, proprio, cap_idx = [], [], [], [], [], [], []
         captions: list[str] = []
         cap_pos: dict[str, int] = {}
-        sign_pairs = []                               # (steer_norm, path y at the end, yaw rate)
+        sign_pairs = []                               # (steer_norm, path y at the end (+ = left), yaw rate)
         with part.open("wb") as fb:
             for i, img in frames.read(wanted):
                 r = _row_at(rows, by_id, i)
@@ -147,8 +147,9 @@ def _corr(a: np.ndarray, b: np.ndarray) -> float | None:
 
 
 def sign_check(out_dir: Path) -> dict:
-    """Steering vs path and yaw rate over all shards. With the openpilot conventions assumed here
-    (path y and yaw z both positive to the RIGHT) both correlations come out positive."""
+    """Steering vs path and yaw rate over all shards. CoVLA's path y is positive to the LEFT and yaw z
+    positive to the RIGHT (both checked against the ECEF motion, docs/COVLA_TRAINING.md), so the path is
+    negated here and both correlations come out positive when steer_norm + = right."""
     pairs = [np.load(p)["sign_pairs"] for p in sorted((out_dir / "scenes").glob("*/meta.npz"))]
     pairs = [p for p in pairs if p.size]
     if not pairs:
@@ -156,7 +157,7 @@ def sign_check(out_dir: Path) -> dict:
     a = np.concatenate(pairs)
     turning = np.abs(a[:, 0]) > 0.05
     res = {"frames": int(a.shape[0]), "turning_frames": int(turning.sum()),
-           "corr_steer_vs_path_y": _corr(a[turning, 0], a[turning, 1]),
+           "corr_steer_vs_path_right": _corr(a[turning, 0], -a[turning, 1]),
            "corr_steer_vs_yaw_rate": _corr(a[turning, 0], a[turning, 2])}
     vals = [v for k, v in res.items() if k.startswith("corr") and v is not None]
     res["verdict"] = ("no data to check" if not vals else

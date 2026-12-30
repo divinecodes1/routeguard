@@ -71,7 +71,7 @@ The dataset card names the fields but not the file layout, so the reader was wri
 
 - `scenes.usable` is about 500, and `missing_expected_fields` is empty or harmless.
 - `video_fps` is about 20 and the video frame count matches the state rows.
-- `corr_steer_vs_path_y` and `corr_steer_vs_yaw_rate` are clearly **positive**.
+- `corr_steer_vs_path_right` and `corr_steer_vs_yaw_rate` are clearly **positive**.
 - In `covla_inspect/steer_*.jpg`, the pictures labelled **RIGHT** show the road bending right.
 
 If the steering looks inverted, add `--steer-sign 1` to the next step. If files are not found, send me the
@@ -167,6 +167,10 @@ PiCar OS doesn't call this endpoint yet. The intended integration is a new VLA b
 - It keeps every safety layer in `brain.py`.
 
 The endpoint key goes into `data/secrets.json`, never into the repo.
+
+## Results so far
+
+The pre-training runs, their scores and the sign check are in [docs/COVLA_TRAINING.md](../../docs/COVLA_TRAINING.md).
 
 ## Domain gap: what to expect
 

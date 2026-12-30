@@ -262,6 +262,7 @@ log (`data/routeguard/<session>/`).
 | [training/README.md](training/README.md) | Record, label, split, train, export to the IMX500, thresholds |
 | [cloud/README.md](cloud/README.md) | Gateway, modes B and C, device tokens, deploy and tear down |
 | [evaluation/README.md](evaluation/README.md) | Q1–Q5 evaluation, result files, reporting rules |
+| [docs/COVLA_TRAINING.md](docs/COVLA_TRAINING.md) | CoVLA pre-training of the small driving policy: method, results, limits (the weights are not published) |
 | [docs/presentation/OUTLINE.md](docs/presentation/OUTLINE.md) | Presentation outline; every number is a placeholder pointing at its result file |
 | [docs/AI_TOOL_STATEMENT.md](docs/AI_TOOL_STATEMENT.md) | Draft statement on AI tool use (team sections to complete) |
 | [docs/RouteGuard_Complete_Project_Proposal.pdf](docs/RouteGuard_Complete_Project_Proposal.pdf) | Proposal, revision 4 (corrected 30 December 2026: PiCar OS version and the mode B model) |

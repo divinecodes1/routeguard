@@ -87,7 +87,7 @@ def main(argv=None) -> int:
 
     # statistics + strongest-steering pictures over a sample of scenes
     sample = sorted(full, key=lambda s: s.id)[: args.scenes]
-    steer, path_y, yaw, speed, mismatch = [], [], [], [], []
+    steer, path_right, yaw, speed, mismatch = [], [], [], [], []
     best: list[tuple[float, str, int]] = []
     for s in sample:
         try:
@@ -104,7 +104,7 @@ def main(argv=None) -> int:
             t = C.resample_trajectory(r.get("trajectory"))
             av = r.get("angular_velocities_calib")
             steer.append(sn)
-            path_y.append(float(t[-1, 1]) if t is not None else math.nan)
+            path_right.append(-float(t[-1, 1]) if t is not None else math.nan)     # CoVLA path y: + = left
             yaw.append(float(av[2]) if isinstance(av, (list, tuple)) and len(av) >= 3 else math.nan)
             speed.append(C._f(r.get("vEgo")))
             if not math.isnan(sn):
@@ -121,7 +121,7 @@ def main(argv=None) -> int:
         "scenes": len(sample), "frames": len(steer),
         "vEgo_m_s": {"min": float(np.nanmin(sp)), "median": float(np.nanmedian(sp)), "max": float(np.nanmax(sp))} if np.isfinite(sp).any() else None,
         "steer_norm_abs_p95": float(np.nanpercentile(np.abs(a), 95)) if np.isfinite(a).any() else None,
-        "corr_steer_vs_path_y": corr(path_y), "corr_steer_vs_yaw_rate": corr(yaw),
+        "corr_steer_vs_path_right": corr(path_right), "corr_steer_vs_yaw_rate": corr(yaw),
         "frame_count_mismatches": mismatch[:10],
         "note": "both correlations should be clearly positive (steer_norm + = right); confirm with the pictures",
     }

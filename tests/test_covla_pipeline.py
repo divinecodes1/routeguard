@@ -47,7 +47,7 @@ def make_scene(root: Path, sid: str = "scene_a", frames: int = 40, fps: int = 20
             cv2.rectangle(img, (x - 5, 0), (x + 5, h - 1), (255, 255, 255), -1)
             vw.write(img)
             angle = sign * (30.0 + i)                          # left positive, like openpilot
-            traj = [[k * 0.5, -sign * 0.002 * k * k, 0.0] for k in range(60)]   # path bends left (y < 0)
+            traj = [[k * 0.5, sign * 0.002 * k * k, 0.0] for k in range(60)]    # path bends left (CoVLA: y > 0)
             rec = {"frame_id": i, "vEgo": 5.0 + 0.1 * i, "steeringAngleDeg": angle, "trajectory": traj,
                    "angular_velocities_calib": [0.0, 0.0, -sign * 0.1]}
             fs.write(json.dumps({str(i): rec} if wrapped else rec) + "\n")
@@ -167,7 +167,7 @@ def test_preprocess_scene_targets_and_sign_check(tmp_path, wrapped):
     assert 0 < m["act_mask"][-1].sum() < C.CHUNK                        # end of clip: partly masked
     assert json.loads(bytes(m["captions_json"]).decode()) == ["The ego vehicle is turning left slowly."]
     sc = man["sign_check"]
-    assert sc["corr_steer_vs_path_y"] > 0.9 and sc["corr_steer_vs_yaw_rate"] > 0.9 and sc["verdict"].startswith("consistent")
+    assert sc["corr_steer_vs_path_right"] > 0.9 and sc["corr_steer_vs_yaw_rate"] > 0.9 and sc["verdict"].startswith("consistent")
     data = (out / "scenes" / "s1" / "frames.bin").read_bytes()
     img = C.decode_jpeg(data[int(m["offsets"][0]):int(m["offsets"][1])])
     assert img.shape == (C.IMG_H, C.IMG_W, 3)

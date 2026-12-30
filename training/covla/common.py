@@ -165,7 +165,7 @@ def covla_speed_norm(v_ego) -> float:
 
 
 def resample_trajectory(traj, points: int = TRAJ_POINTS) -> np.ndarray | None:
-    """CoVLA 'trajectory' (N x 3, ego frame, metres) -> points x 2 (x forward, y lateral) / TRAJ_SCALE_M,
+    """CoVLA 'trajectory' (N x 3, ego frame, metres) -> points x 2 (x forward, y lateral, + = left) / TRAJ_SCALE_M,
     skipping the origin point. None if missing or malformed."""
     try:
         a = np.asarray(traj, dtype=np.float64)
