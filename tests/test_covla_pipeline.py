@@ -56,20 +56,37 @@ def make_scene(root: Path, sid: str = "scene_a", frames: int = 40, fps: int = 20
     vw.release()
 
 
-def make_teleop(root: Path, name: str = "20261230-120000-drive-to-the-box", steps: int = 30) -> Path:
+def make_teleop(root: Path, name: str = "20261230-120000-drive-to-the-box", steps: int = 30, front_every: int = 1,
+                front_until: int | None = None, result: str | None = "success", speed: float = 30.0,
+                task: str = "Drive to the box") -> Path:
+    """A teleop episode in the recorder's format. front_every=2: a new front frame every 2nd step;
+    front_until=1: the front camera froze after its first frame. The rear camera sends every step."""
     d = root / name
     (d / "front").mkdir(parents=True)
+    (d / "rear").mkdir()
     rows = []
     for i in range(steps):
-        img = np.full((240, 320, 3), 60 + i, np.uint8)
-        cv2.imwrite(str(d / "front" / f"{i:06d}.jpg"), img)
-        rows.append({"step": i, "t": round(i * 0.1, 3), "front": f"front/{i:06d}.jpg", "rear": None,
-                     "ultrasonic_cm": 80.0 - i, "sonar_ok": True, "speed": 30.0, "steer": -10.0 + i,
-                     "grayscale": [500, 500, 500], "line": [0, 0, 0], "cliff": False, "intervention": None})
+        front = None
+        if i % front_every == 0 and (front_until is None or i < front_until):
+            cv2.imwrite(str(d / "front" / f"{i:06d}.jpg"), np.full((240, 320, 3), 60 + i, np.uint8))
+            front = f"front/{i:06d}.jpg"
+        cv2.imwrite(str(d / "rear" / f"{i:06d}.jpg"), np.full((240, 320, 3), 200 - i, np.uint8))
+        rows.append({"step": i, "t": round(i * 0.1, 3), "front": front, "rear": f"rear/{i:06d}.jpg",
+                     "ultrasonic_cm": 80.0 - i, "sonar_ok": True, "speed": speed, "steer": -10.0 + i,
+                     "joy_speed": speed, "joy_steer": -10.0 + i, "pan": 0, "tilt": 0,
+                     "grayscale": [500, 500, 500], "line": [0, 0, 0], "cliff": False,
+                     "intervention": "collision guard" if i == 5 else None, "detections": [],
+                     "gps": None, "battery_v": 7.8, "loop_hz": 20.0, "mode": "manual", "estop": False})
     (d / "steps.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-    (d / "episode.json").write_text(json.dumps({"episode_id": name, "task": "Drive to the box", "result": "success",
-                                                "rate_hz": 10.0, "steps": steps}))
+    meta = {"episode_id": name, "task": task, "rate_hz": 10.0, "steps": steps, "duration_s": steps / 10}
+    if result:
+        meta["result"] = result
+    (d / "episode.json").write_text(json.dumps(meta))
     return d
+
+
+def _snapshot(root: Path) -> dict:
+    return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
 
 
 # ============================================================== conventions
@@ -193,6 +210,91 @@ def test_extract_selected_only_chosen_and_rejects_escapes(tmp_path):
         tar.addfile(info, io.BytesIO(b"x"))
     with pytest.raises(ValueError, match="unsafe"):
         dl.extract_selected(bad, tmp_path / "out", {"evil"})
+
+
+# ============================================================== teleop pack (training/vla/pack_teleop.py)
+def _make_recordings(root: Path) -> Path:
+    src = root / "teleop"
+    make_teleop(src, "20261230-100000-good", front_every=2)
+    make_teleop(src, "20261230-100100-frozen", front_until=1)
+    make_teleop(src, "20261230-100200-unfinished", result=None)
+    make_teleop(src, "20261230-100300-parked", speed=0.0, task="room scout 1")
+    (src / "task_map.json").write_text(json.dumps({"room scout 1": "scout the room"}))
+    return src
+
+
+def test_pack_keeps_every_episode_flagged_and_never_touches_recordings(tmp_path):
+    from training.vla import pack_teleop as pk
+
+    src = _make_recordings(tmp_path)
+    before = _snapshot(src)
+    out = tmp_path / "pack"
+    assert pk.main(["--src", str(src), "--out", str(out), "--val-frac", "0"]) == 0
+    assert _snapshot(src) == before, "the recordings must stay byte-for-byte unchanged"
+    man = json.loads((out / "manifest.json").read_text())
+    eps = man["episodes"]
+    assert man["format"] == pk.PACK_FORMAT and len(eps) == 4 and man["totals"]["steps"] == 120
+    assert eps["20261230-100000-good"]["flags"] == [] and eps["20261230-100000-good"]["cameras"]["front"]["trainable"]
+    assert "front_frozen" in eps["20261230-100100-frozen"]["flags"]
+    assert eps["20261230-100100-frozen"]["cameras"]["rear"]["trainable"]       # rear + sensors still usable
+    assert "unfinished" in eps["20261230-100200-unfinished"]["flags"]
+    parked = eps["20261230-100300-parked"]
+    assert "no_driving" in parked["flags"] and parked["task"] == "scout the room" and parked["task_recorded"] == "room scout 1"
+    assert man["totals"]["trainable_front_success"] == 2 and man["qa"]["episodes"] == 4
+
+    z = np.load(out / "episodes" / "20261230-100000-good" / "steps.npz")
+    assert z["front_frame"][:4].tolist() == [0, 0, 1, 1] and z["front_new"][:3].tolist() == [True, False, True]
+    np.testing.assert_allclose(z["front_age_s"][:3], [0, 0.1, 0], atol=1e-6)
+    assert len(z["front_offsets"]) == 16 and len(z["rear_offsets"]) == 31
+    np.testing.assert_allclose(z["action"][0], [-10 / 30, 0.3], rtol=1e-6)
+    assert z["intervention"][5] and not z["intervention"][4]
+    img = C.decode_jpeg((out / "episodes" / "20261230-100000-good" / "front.bin").read_bytes()[: int(z["front_offsets"][1])])
+    assert img.shape == (C.IMG_H, C.IMG_W, 3)
+    extras = (out / "episodes" / "20261230-100000-good" / "extras.jsonl").read_text().splitlines()
+    assert len(extras) == 30 and json.loads(extras[5])["intervention"] == "collision guard"
+
+
+def test_pack_refuses_unsafe_outputs(tmp_path):
+    from training.vla import pack_teleop as pk
+
+    src = _make_recordings(tmp_path)
+    assert pk.main(["--src", str(src), "--out", str(src / "inside")]) == 2
+    other = tmp_path / "not_a_pack"
+    other.mkdir()
+    (other / "keep.txt").write_text("mine")
+    assert pk.main(["--src", str(src), "--out", str(other), "--force"]) == 2
+    assert (other / "keep.txt").read_text() == "mine"
+    out = tmp_path / "pack"
+    assert pk.main(["--src", str(src), "--out", str(out)]) == 0
+    assert pk.main(["--src", str(src), "--out", str(out)]) == 2               # exists: needs --force
+    assert pk.main(["--src", str(src), "--out", str(out), "--force"]) == 0
+
+
+def test_pack_and_raw_recordings_give_the_same_training_samples(tmp_path):
+    pytest.importorskip("torch")
+    from training.covla.data import TeleopEpisodes
+    from training.vla import pack_teleop as pk
+
+    src = _make_recordings(tmp_path)
+    out = tmp_path / "pack"
+    assert pk.main(["--src", str(src), "--out", str(out)]) == 0
+    vocab = C.Vocab(["drive", "to", "the", "box"])
+    for drop in (False, True):
+        raw = TeleopEpisodes(src, "train", vocab, val_frac=0, drop_intervened=drop)
+        packed = TeleopEpisodes(out, "train", vocab, val_frac=0, drop_intervened=drop)
+        assert len(raw) == len(packed) > 0 and raw.skipped.keys() == packed.skipped.keys()
+        assert raw.tasks() == packed.tasks()
+        for n in (0, 3, len(raw) - 1):
+            a, b = raw[n], packed[n]
+            assert torch_equal(a["actions"], b["actions"]) and torch_equal(a["act_mask"], b["act_mask"])
+            assert torch_equal(a["proprio"], b["proprio"]) and torch_equal(a["tokens"], b["tokens"])
+            assert (a["images"].float() - b["images"].float()).abs().mean() < 3     # same frames (JPEG re-encode)
+
+
+def torch_equal(a, b) -> bool:
+    import torch
+
+    return bool(torch.allclose(a.float(), b.float(), atol=1e-6))
 
 
 # ============================================================== serving (fake ONNX session)

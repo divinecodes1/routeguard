@@ -98,12 +98,21 @@ On Windows, if the data loader hangs, add `--workers 0`. Watch `val_steer_mae_*`
 
 ## 6. Fine-tune on the car's recordings
 
-Copy the episodes from the car to the PC. This reads them and changes nothing on the car:
+First pack the recordings on the car. This is quick, needs nothing extra installed, and reads `data/teleop` without changing it.
+Then copy the pack (about 45 MB) to the PC:
 
-```powershell
-scp -r pi@192.168.178.44:~/Documents/project/data/teleop D:/picar_teleop
-python -m training.covla.train finetune --teleop D:/picar_teleop --init runs/covla_pre/best.pt --out runs/picar_ft
+```bash
+python3 training/vla/pack_teleop.py --src data/teleop --out data/datasets/picar_teleop_pack [--force]   # on the Pi
 ```
+```powershell
+scp -r pi@192.168.178.44:~/Documents/project/data/datasets/picar_teleop_pack D:/picar_teleop_pack
+python -m training.covla.train finetune --teleop D:/picar_teleop_pack --init runs/covla_pre/best.pt --out runs/picar_ft
+```
+
+The pack has every episode at 160×120 (front and rear), the executed actions, joystick commands, sensors,
+detections and GPS, plus per-episode flags (`front_frozen`, `no_driving`, `unfinished`, `many_interventions`, ...), a
+fixed train/val split and the QA report in `manifest.json`. `--teleop` also accepts a raw copy of `data/teleop`.
+Both give the same training samples.
 
 Only episodes with a working front camera are used. Today that is **4 of 11** successful episodes,
 because the front camera froze in 8 of them (camera stall, fixed 2026-12-30). Skipped episodes are listed with

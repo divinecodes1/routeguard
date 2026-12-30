@@ -1,4 +1,5 @@
-"""PyTorch datasets: CoVLA shards (preprocess.py) and PiCar teleop episodes (data/teleop, read in place).
+"""PyTorch datasets: CoVLA shards (preprocess.py) and PiCar teleop episodes - either the raw recordings
+(data/teleop, read in place) or a pack made by training/vla/pack_teleop.py (same selection rules).
 
 Both yield the same sample layout:
   images (T,3,H,W) uint8, tokens (L,) int64, proprio (T,4), actions (CHUNK,2), act_mask (CHUNK,),
@@ -20,6 +21,8 @@ import torch
 from torch.utils.data import Dataset
 
 from training.covla import common as C
+
+PACK_FORMAT = "picar-teleop-pack"      # training/vla/pack_teleop.py
 
 
 def _augment(frames: np.ndarray, rng: random.Random) -> np.ndarray:
@@ -116,10 +119,19 @@ class TeleopEpisodes(Dataset):
         from training.vla import convert_to_lerobot as cv
 
         self.src = Path(src)
-        tmap = cv.load_task_map(task_map or (self.src / cv.TASK_MAP_FILE))
         self.items: list[tuple[int, int]] = []
         self.episodes: list[dict] = []
         self.skipped: dict[str, str] = {}
+        self.vocab, self.augment, self.mirror_p = vocab, augment, mirror_p
+        self._cache: dict[tuple[int, int], np.ndarray] = {}
+        man = self.src / "manifest.json"
+        if man.is_file():
+            data = json.loads(man.read_text())
+            if data.get("format") == PACK_FORMAT:       # training/vla/pack_teleop.py output
+                self._init_pack(data, split, val_frac, results, drop_intervened,
+                                cv.load_task_map(task_map) if task_map else None)
+                return
+        tmap = cv.load_task_map(task_map or (self.src / cv.TASK_MAP_FILE))
         for d, meta, steps in cv.episodes(self.src, set(results) if results else None):
             why = cv.skip_reason(steps, ["front"], d, drop_intervened)
             if why:
@@ -139,11 +151,50 @@ class TeleopEpisodes(Dataset):
                 prop.append([0.0, 0.0, min(max(us, 0.0), C.ULTRASONIC_MAX_CM) / C.ULTRASONIC_MAX_CM if ok else 1.0, 1.0 if ok else 0.0])
             ep = {"dir": d, "task": cv.task_of(meta, tmap), "images": [img for _, img in rows],
                   "actions": np.clip(acts, -1, 1), "proprio": np.asarray(prop, np.float32)}
-            k = len(self.episodes)
-            self.episodes.append(ep)
-            self.items.extend((k, i) for i in range(len(rows)))
-        self.vocab, self.augment, self.mirror_p = vocab, augment, mirror_p
-        self._cache: dict[tuple[int, int], np.ndarray] = {}
+            self._add(ep)
+
+    def _add(self, ep: dict) -> None:
+        k = len(self.episodes)
+        self.episodes.append(ep)
+        self.items.extend((k, i) for i in range(len(ep["actions"])))
+
+    def _init_pack(self, man: dict, split: str, val_frac: float, results, drop_intervened: bool,
+                   task_map: dict | None) -> None:
+        """Same selection rules as the raw recordings (convert_to_lerobot.usable_rows / skip_reason)."""
+        max_stale, min_rows = float(man["max_stale_s"]), int(man["min_rows"])
+        for eid, e in sorted(man["episodes"].items()):
+            if results and e["result"] not in results:
+                continue
+            cam = e["cameras"]["front"]
+            if cam["referenced"] == 0:
+                self.skipped[eid] = "no front camera images"
+                continue
+            if cam["frozen"]:
+                self.skipped[eid] = f"front camera frozen ({cam['frames']}/{e['steps']} steps have a new frame)"
+                continue
+            d = self.src / "episodes" / eid
+            with np.load(d / "steps.npz") as z:
+                a = {k: z[k] for k in ("action", "ultrasonic_cm", "sonar_ok", "intervention",
+                                       "front_frame", "front_age_s", "front_offsets")}
+            age = np.nan_to_num(a["front_age_s"], nan=0.0)
+            ok = (a["front_frame"] >= 0) & (age <= max_stale + 1e-6)
+            if drop_intervened:
+                ok &= ~a["intervention"]
+            rows = np.flatnonzero(ok)
+            if len(rows) < min_rows:
+                self.skipped[eid] = f"only {len(rows)} usable steps"
+                continue
+            if C.split_of(eid, val_frac) != split:
+                continue
+            us = a["ultrasonic_cm"][rows].astype(np.float64)
+            good = np.isfinite(us) & a["sonar_ok"][rows]
+            prop = np.zeros((len(rows), 4), np.float32)
+            prop[:, 2] = np.where(good, np.clip(np.nan_to_num(us), 0, C.ULTRASONIC_MAX_CM) / C.ULTRASONIC_MAX_CM, 1.0)
+            prop[:, 3] = good
+            task = (task_map or {}).get(e["task_recorded"].lower(), e["task"]) if task_map else e["task"]
+            self._add({"dir": d, "task": task, "pack_frames": a["front_frame"][rows],
+                       "offsets": a["front_offsets"], "actions": a["action"][rows].astype(np.float32),
+                       "proprio": prop})
 
     def tasks(self) -> list[str]:
         return sorted({e["task"] for e in self.episodes})
@@ -158,10 +209,18 @@ class TeleopEpisodes(Dataset):
             import cv2
 
             e = self.episodes[k]
-            raw = cv2.imread(str(e["dir"] / e["images"][i]), cv2.IMREAD_COLOR)
-            if raw is None:
-                raise ValueError(f"unreadable image {e['dir'] / e['images'][i]}")
-            img = self._cache[key] = C.crop_resize(raw)        # teleop sets are small: cache decoded frames
+            if "pack_frames" in e:                             # pack: already 160x120 JPEG in front.bin
+                f = int(e["pack_frames"][i])
+                a, b = int(e["offsets"][f]), int(e["offsets"][f + 1])
+                with open(e["dir"] / "front.bin", "rb") as fh:
+                    fh.seek(a)
+                    img = C.decode_jpeg(fh.read(b - a))
+            else:
+                raw = cv2.imread(str(e["dir"] / e["images"][i]), cv2.IMREAD_COLOR)
+                if raw is None:
+                    raise ValueError(f"unreadable image {e['dir'] / e['images'][i]}")
+                img = C.crop_resize(raw)
+            self._cache[key] = img                             # teleop sets are small: cache decoded frames
         return img
 
     def __getitem__(self, n: int) -> dict:
