@@ -362,6 +362,16 @@ def test_model_shapes_and_vocab_growth():
     assert sum(p.numel() for p in net.parameters()) < 2_000_000
 
 
+def test_export_pooling_equals_adaptive_pooling():
+    torch = pytest.importorskip("torch")
+    from training.covla.export_onnx import FixedAvgPool
+
+    for in_hw, out_hw in [((8, 10), (3, 4)), ((7, 9), (3, 4)), ((6, 8), (3, 4))]:
+        x = torch.randn(2, 5, *in_hw)
+        want = torch.nn.functional.adaptive_avg_pool2d(x, out_hw)
+        assert torch.allclose(FixedAvgPool(in_hw, out_hw)(x), want, atol=1e-6)
+
+
 def test_pretrain_finetune_export_end_to_end(tmp_path):
     torch = pytest.importorskip("torch")
     from training.covla import train

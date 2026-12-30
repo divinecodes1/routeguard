@@ -8,6 +8,7 @@ training metrics). If onnxruntime is installed it also checks that ONNX and PyTo
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import sys
@@ -24,6 +25,41 @@ from training.covla import common as C  # noqa: E402
 from training.covla.model import SinglePolicy, load_checkpoint  # noqa: E402
 
 
+class FixedAvgPool(torch.nn.Module):
+    """nn.AdaptiveAvgPool2d for one known input size, as two matrix products.
+
+    ONNX has no adaptive pooling, and the exporter only converts it when the output size divides the
+    input size. Ours is 8x10 -> 3x4, so the same bin averages are written out as constant weights.
+    """
+
+    def __init__(self, in_hw: tuple[int, int], out_hw: tuple[int, int]):
+        super().__init__()
+        self.register_buffer("rows", self._bins(in_hw[0], out_hw[0]))
+        self.register_buffer("cols", self._bins(in_hw[1], out_hw[1]).T.contiguous())
+
+    @staticmethod
+    def _bins(n_in: int, n_out: int) -> torch.Tensor:
+        w = torch.zeros(n_out, n_in)
+        for i in range(n_out):
+            lo, hi = i * n_in // n_out, -(-(i + 1) * n_in // n_out)   # PyTorch's bin edges: floor, ceil
+            w[i, lo:hi] = 1.0 / (hi - lo)
+        return w
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.rows @ x @ self.cols
+
+
+def exportable(model: SinglePolicy) -> SinglePolicy:
+    """A copy of the model with its adaptive pooling replaced; the original stays the reference in verify()."""
+    model = copy.deepcopy(model)
+    enc = model.net.encoder
+    i = next(k for k, m in enumerate(enc) if isinstance(m, torch.nn.AdaptiveAvgPool2d))
+    with torch.no_grad():
+        in_hw = tuple(enc[:i](torch.zeros(1, 3, C.IMG_H, C.IMG_W)).shape[-2:])
+    enc[i] = FixedAvgPool(in_hw, enc[i].output_size)
+    return model.eval()
+
+
 def export(ckpt: Path, out: Path, domain: str = "picar", opset: int = 17) -> dict:
     net, vocab, ck = load_checkpoint(ckpt)
     if domain not in net.heads:
@@ -36,12 +72,13 @@ def export(ckpt: Path, out: Path, domain: str = "picar", opset: int = 17) -> dic
     tokens = torch.zeros(1, C.MAX_TOKENS, dtype=torch.long)
     proprio = torch.zeros(1, C.HISTORY, len(C.PROPRIO))
     path = out / "policy.onnx"
+    graph = exportable(model)
     kw = dict(input_names=["images", "tokens", "proprio"], output_names=["actions"], opset_version=opset,
               dynamic_axes={"images": {0: "batch"}, "tokens": {0: "batch"}, "proprio": {0: "batch"}, "actions": {0: "batch"}})
     try:
-        torch.onnx.export(model, (images, tokens, proprio), str(path), dynamo=False, **kw)
+        torch.onnx.export(graph, (images, tokens, proprio), str(path), dynamo=False, **kw)
     except TypeError:                                  # older torch without the dynamo argument
-        torch.onnx.export(model, (images, tokens, proprio), str(path), **kw)
+        torch.onnx.export(graph, (images, tokens, proprio), str(path), **kw)
     digest = hashlib.sha256(path.read_bytes()).hexdigest()[:12]
     meta = {"model_version": f"picar-vla-{digest}", "exported": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "checkpoint": {"stage": ck.get("stage"), "epoch": ck.get("epoch"), "git": ck.get("git"),
