@@ -7,7 +7,7 @@ import time
 import unittest
 from types import SimpleNamespace
 
-from picar_os.gps import GpsService, Mission, destination, haversine, parse_nmea, wrap180
+from picar_os.gps import GpsService, Mission, destination, haversine, nmea_sentence, parse_nmea, wrap180
 from picar_os.gpsheading import MAX_SPEED_MPS, WHEELBASE, GpsHeading
 from picar_os.modes import NavigateMode, Sensors
 from picar_os.settings import Settings
@@ -294,6 +294,49 @@ class SearchTests(unittest.TestCase):
         g._in_view = {k: (n, t - 10) for k, (n, t) in g._in_view.items()}   # all older than 5 s
         self.assertEqual(g.sats_by_system(), {})
         self.assertNotIn("sats_by_system", g.status())
+
+
+class SatelliteSystemTests(unittest.TestCase):
+    """Asking the Air530Z / Air530 to track GLONASS (and Galileo where the chip has it)."""
+
+    class FakeSerial:
+        def __init__(self, fail=False):
+            self.sent, self.fail = [], fail
+
+        def write(self, data):
+            if self.fail:
+                raise OSError("write failed")
+            self.sent.append(data)
+
+    def test_sentences_match_the_module_manuals(self):
+        # checksums from the manuals: $PCAS04,3*1A (Air530Z), $PGKC115,1,0,0,0*2B (Air530)
+        self.assertEqual(nmea_sentence("PCAS04,3"), b"$PCAS04,3*1A\r\n")
+        self.assertEqual(nmea_sentence("PGKC115,1,0,0,0"), b"$PGKC115,1,0,0,0*2B\r\n")
+        self.assertEqual(nmea_sentence("PCAS04,7"), b"$PCAS04,7*1E\r\n")
+        self.assertEqual(nmea_sentence("PGKC115,1,1,1,1"), b"$PGKC115,1,1,1,1*2A\r\n")
+
+    def test_all_systems_by_default_and_module_default_when_switched_off(self):
+        g = GpsService(SimpleNamespace(s=Settings(gps_source="auto")))
+        ser = self.FakeSerial()
+        g._configure_systems(ser)
+        self.assertEqual(ser.sent, [b"$PCAS04,7*1E\r\n", b"$PGKC115,1,1,1,1*2A\r\n"])
+        self.assertIs(g._systems_applied, True)
+        g.store.s.gps_all_systems = False
+        ser.sent.clear()
+        g._configure_systems(ser)
+        self.assertEqual(ser.sent, [nmea_sentence("PCAS04,3"), nmea_sentence("PGKC115,1,0,1,0")])
+        self.assertIs(g._systems_applied, False)
+
+    def test_write_failure_does_not_raise_or_retry_every_line(self):
+        g = GpsService(SimpleNamespace(s=Settings(gps_source="auto")))
+        with self.assertLogs("picar_os.gps", "WARNING"):
+            g._configure_systems(self.FakeSerial(fail=True))
+        self.assertIs(g._systems_applied, True)
+
+    def test_glonass_counted_per_system(self):
+        g = GpsService(SimpleNamespace(s=Settings(gps_source="serial")))
+        g._note_nmea("/dev/ttyAMA0", 9600, parse_nmea(nmea("GLGSV,1,1,03,0")))
+        self.assertEqual(g.sats_by_system(), {"GLONASS": 3})
 
 if __name__ == "__main__":
     unittest.main()

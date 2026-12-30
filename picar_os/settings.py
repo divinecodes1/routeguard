@@ -55,6 +55,7 @@ class Settings:
     rear_blue_gain: float = 1.6
     # ---- navigation (GPS)
     gps_source: str = "auto"     # auto | phone | serial | sim
+    gps_all_systems: bool = True  # GPS module tracks GLONASS too (Galileo on an Air530), not just GPS+BeiDou
     nav_speed: int = 35
     arrive_radius: float = 4.0   # m
     phone_mounted: bool = False  # phone rides on the car -> use its compass as heading

@@ -1177,6 +1177,7 @@ const Garage = (() => {
     ]],
     ["Navigation", "nav", [
       ["gps_source", "GPS source", "select", ["auto", "phone", "serial", "sim"], "auto = GPS module while it has a fix, otherwise this phone's shared position."],
+      ["gps_all_systems", "GPS module: all satellite systems", "bool", "GPS + BeiDou + GLONASS (+ Galileo on an Air530) - more satellites, a faster fix."],
       ["nav_speed", "Navigation speed", "range", 10, 80, 5, "%"],
       ["arrive_radius", "Arrival radius", "range", 1, 15, 0.5, " m"],
       ["phone_mounted", "Phone mounted on car (compass)", "bool"],

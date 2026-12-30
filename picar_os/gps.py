@@ -112,6 +112,25 @@ def _finite(value: str) -> float:
     return out
 
 
+def nmea_sentence(body: str) -> bytes:
+    """``body`` (between "$" and "*") as a complete NMEA sentence with checksum, ready to send."""
+    cs = 0
+    for ch in body:
+        cs ^= ord(ch)
+    return f"${body}*{cs:02X}\r\n".encode("ascii")
+
+
+# Which satellite systems the module tracks. Seeed's Grove-GPS ships with one of two chips, each
+# ignoring the other's commands, so both are sent:
+#   Air530Z (CASIC AT6558R): $PCAS04,<mode>, 3 = GPS+BeiDou (default), 7 = GPS+BeiDou+GLONASS.
+#            It has no Galileo receiver. The manual promises only two systems at once, but mode 7 was
+#            verified on the car (GL satellites reported next to GP and BD).
+#   Air530 (Goke GK9501): $PGKC115,<GPS>,<GLONASS>,<BeiDou>,<Galileo>, default 1,0,1,0.
+# Neither manual documents a save command, so the choice is sent again on every connect.
+GNSS_ALL = ("PCAS04,7", "PGKC115,1,1,1,1")
+GNSS_DEFAULT = ("PCAS04,3", "PGKC115,1,0,1,0")
+
+
 def parse_nmea(line: str) -> dict | None:
     """Parse RMC/GGA sentences into a partial fix dict (checksum verified).
 
@@ -193,6 +212,7 @@ class GpsService:
         self.sats_used: int | None = None
         self._in_view: dict[str, tuple[int, float]] = {}   # talker -> (satellites in view, t)
         self._port_errors: dict[str, str] = {}
+        self._systems_applied: bool | None = None   # gps_all_systems value last sent to the module
         self._running = False
         self._wake = threading.Event()          # cuts the wait between port scans short (search())
         self._sim_heading = 0.0
@@ -225,6 +245,14 @@ class GpsService:
     def stop(self) -> None:
         self._running = False
         self._wake.set()
+
+    def _pause(self, seconds: float) -> None:
+        """Wait between port scans; search() cuts it short. Short time.sleep() steps rather than
+        Event.wait(), so stop() and the tests' fake clocks still pace the loop."""
+        end = time.monotonic() + seconds
+        while self._running and not self._wake.is_set() and time.monotonic() < end:
+            time.sleep(0.1)
+        self._wake.clear()
 
     def search(self) -> None:
         """Look for the GPS module now instead of after the pause between scans (the app's
@@ -262,8 +290,7 @@ class GpsService:
             # --simulate with "auto" drives the simulated GPS (see source): don't open the serial ports,
             # which the car's own PiCar OS service may be reading at the same time
             if src not in ("auto", "serial") or (self.simulate and src == "auto"):
-                self._wake.wait(2)
-                self._wake.clear()
+                self._pause(2)
                 continue
             for port in self._candidate_ports():
                 for baud in (9600, 38400, 115200):
@@ -271,8 +298,12 @@ class GpsService:
                         with serial.Serial(port, baud, timeout=1.5) as ser:
                             got_nmea = False
                             deadline = time.monotonic() + 3
+                            self._systems_applied = None
                             while self._running and (got_nmea or time.monotonic() < deadline):
                                 raw = ser.readline().decode("ascii", "ignore")
+                                if raw.startswith("$PGKC001,115,"):     # Air530 (Goke) answer to PGKC115
+                                    log.info("GPS module: satellite systems %s", "set" if raw[13:14] == "3"
+                                             else f"refused ({raw.strip()})")
                                 data = parse_nmea(raw)
                                 if data is None:
                                     if got_nmea and not raw:
@@ -284,6 +315,8 @@ class GpsService:
                                     self._port_errors.pop(port, None)
                                     log.info("GPS module found on %s @ %d baud", port, baud)
                                 self._note_nmea(port, baud, data)
+                                if self._systems_applied != bool(self.store.s.gps_all_systems):
+                                    self._configure_systems(ser)
                     except Exception as exc:  # noqa: BLE001 - port busy/unplugged/no permission
                         msg = f"{type(exc).__name__}: {exc}"
                         if self._port_errors.get(port) != msg:   # log each new problem once
@@ -295,8 +328,21 @@ class GpsService:
             self.serial_status = "not connected"
             self.sats_used = None
             self._in_view.clear()
-            self._wake.wait(3)
-            self._wake.clear()
+            self._pause(3)
+
+    def _configure_systems(self, ser) -> None:
+        """Tell the module which satellite systems to track (setting gps_all_systems).
+        More systems = more satellites in view: a faster, steadier fix between buildings."""
+        want = bool(self.store.s.gps_all_systems)
+        try:
+            for body in GNSS_ALL if want else GNSS_DEFAULT:
+                ser.write(nmea_sentence(body))
+        except Exception as exc:  # noqa: BLE001 - a write failure must not drop a working port
+            log.warning("GPS module: could not set satellite systems: %s", exc)
+        else:
+            log.info("GPS module: asked to track %s", "GPS, BeiDou, GLONASS (and Galileo on an Air530)"
+                     if want else "GPS and BeiDou (module default)")
+        self._systems_applied = want      # also after a failure: don't retry on every line
 
     def _note_nmea(self, port: str, baud: int, data: dict) -> None:
         if "in_view" in data:                      # GSV: satellites in view, per constellation
