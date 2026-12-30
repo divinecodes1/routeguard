@@ -31,9 +31,7 @@ flowchart TB
         S3 --> S4["4 Sonar-health guard"]
         S4 --> S5["5 E-STOP"]
         S5 --> ACT["hw.drive()"]
-        ACT --> BEAT["watchdog.b / Air530 / sim"]
-    end
-eat()"]
+        ACT --> BEAT["watchdog.beat()"]
     end
 
     subgraph DRIVERS["Device layer - threads"]
@@ -41,7 +39,9 @@ eat()"]
         CAM["camera.py<br/>front IMX500, rear OV5647<br/>stale > 2 s → None"]
         PER["perception.py<br/>objects, lane, face, colour,<br/>thermal governor"]
         BAT["battery.py<br/>SoC, charging detection"]
-        GPS["gps.py<br/>phone
+        GPS["gps.py<br/>phone / Air530 / sim"]
+    end
+
     subgraph HWL["Hardware"]
         HAT["Robot HAT MCU<br/>PWM - keeps last speed!"]
         MOT["Motors + servos"]

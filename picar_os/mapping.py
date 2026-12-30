@@ -6,11 +6,12 @@ likely occupied (classic sonar inverse sensor model, log-odds form - Elfes,
 "Using occupancy grids for mobile robot perception and navigation",
 Computer 22(6), 1989; Thrun et al., "Probabilistic Robotics", ch. 9).
 
-The sonar bearing is the car heading plus, if the sensor has been moved onto
-the camera pan servo (``settings.sonar_on_pan``), the pan angle - then a
-standing scan sweeps the beam like a lidar. Otherwise the map fills in as the
-car drives. The pose comes from the EKF (fusion.py); indoors that is dead
-reckoning, which drifts - the map is a short-term local map.
+The sonar bearing is the car heading (the sensor faces forward on the
+chassis), so the map fills in as the car drives. If the sensor were moved onto
+the camera pan servo, adding the pan angle to the bearing would let a standing
+scan sweep the beam like a lidar; there is no setting for that yet. The pose
+comes from the EKF (fusion.py); indoors that is dead reckoning, which drifts -
+the map is a short-term local map.
 """
 from __future__ import annotations
 

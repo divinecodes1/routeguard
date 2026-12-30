@@ -7,7 +7,7 @@ action policy with a strict action schema (the "VLM-as-policy" approach of Drive
 LeLaN and similar work):
 
     observation  = front-camera frame + instruction + ultrasonic/safety state + short history
-    model        = Azure OpenAI (gpt-5.4-mini deployment) or Claude, JSON-schema constrained
+    model        = Azure OpenAI (picar-vla deployment, gpt-6.1-terra) or Claude, JSON-schema constrained
     action chunk = up to 4 timed steps {speed %, steer deg, seconds} + camera aim + progress
 
 Control loop (receding horizon with action chunking, ACT/pi0 style):
