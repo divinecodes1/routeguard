@@ -121,14 +121,25 @@ def camera_blind(cam, max_age: float = FRAME_STALE_S) -> bool:
 
 
 def _release(cam, name: str, wait: float) -> bool:
-    """Stop and close a Picamera2 on a throwaway thread, waiting at most `wait` s. A call stuck in the
-    driver is abandoned (returns False) instead of hanging the caller, e.g. the service shutdown."""
+    """Stop and close a Picamera2 on a throwaway thread, waiting at most `wait` s. A call that never
+    returns is abandoned (returns False) instead of hanging the caller, e.g. the service shutdown."""
     try:
         atexit.unregister(cam.close)        # picamera2 closes itself at exit: a stuck one would hang exit
     except Exception:  # noqa: BLE001
         pass
 
     def work() -> None:
+        # A capture that timed out stays queued as a job inside picamera2, and stop() queues its own
+        # job behind it and waits with no limit. The event loop runs jobs in order and a capture job
+        # cannot finish without a frame, so on a camera that stopped sending frames stop() never
+        # returned and the device stayed busy until a restart (every stall on the car, Dec 2026).
+        # cancel_all_and_flush() is picamera2's API for exactly this: drop the dead jobs first.
+        cancel = getattr(cam, "cancel_all_and_flush", None)
+        if cancel is not None:
+            try:
+                cancel()
+            except Exception:  # noqa: BLE001
+                pass
         for fn in (cam.stop, cam.close):    # separately, so a failing stop still closes
             try:
                 fn()
@@ -139,8 +150,8 @@ def _release(cam, name: str, wait: float) -> bool:
     t.start()
     t.join(wait)
     if t.is_alive():
-        log.error("%s camera: stop/close is stuck in the camera driver; abandoned it (the device may stay "
-                  "busy until PiCar OS restarts)", name)
+        log.error("%s camera: stop/close did not return within %.0f s; abandoned it (the device may stay "
+                  "busy until PiCar OS restarts)", name, wait)
         return False
     return True
 
@@ -536,7 +547,7 @@ class Camera:
             self.available = False
             self.stalled = True
             self.stalls += 1
-            self.error = f"stalled: no new frame for {age:.0f} s (capture stuck in the camera driver) - reopening"
+            self.error = f"stalled: no new frame for {age:.0f} s (the camera stopped sending frames) - reopening"
         log.error("%s camera %s", self.name, self.error)
         what = "Camera" if self.name == "front" else f"{self.name.capitalize()} camera"
         self._publish_jpeg(_placeholder(f"{what} stalled - reconnecting", self.size))

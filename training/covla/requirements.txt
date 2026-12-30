@@ -1,0 +1,13 @@
+# Training the small VLA policy on your PC (Windows or Linux, Python 3.10-3.12). NOT for the Pi.
+# Install PyTorch FIRST with the command from https://pytorch.org/get-started/locally/ for your GPU
+# (CUDA build on an NVIDIA card; the plain "pip install torch" on Windows is CPU-only).
+torch>=2.1
+numpy>=1.24
+opencv-python>=4.6,<5        # also decodes the CoVLA videos (FFmpeg is bundled in the wheel)
+huggingface_hub>=0.23        # download.py (gated dataset: huggingface-cli login first)
+pandas>=2.0                  # only if CoVLA ships parquet/csv tables (inspect_covla.py tells you)
+pyarrow>=14                  # parquet support for pandas
+pillow>=9.4                  # teleop converter's broken-JPEG check
+onnx>=1.15                   # export_onnx.py
+onnxruntime>=1.17            # export check + local test of cloud/vla_policy/score.py
+pytest>=7                    # tests/test_covla_pipeline.py

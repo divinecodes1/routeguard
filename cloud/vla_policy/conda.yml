@@ -1,0 +1,12 @@
+# Serving environment for cloud/vla_policy/score.py (CPU only, no PyTorch needed).
+name: picar-vla-policy
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      - onnxruntime>=1.17
+      - numpy
+      - opencv-python-headless>=4.6,<5
+      - azureml-inference-server-http

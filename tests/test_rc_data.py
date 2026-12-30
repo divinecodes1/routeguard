@@ -147,6 +147,61 @@ def test_recovery_with_stuck_release_does_not_hang_the_watchdog(fast):
         cam.stop()
 
 
+class JobQueuePicam(HangingPicam):
+    """Fake that behaves like the real picamera2 when the sensor stops sending frames (seen on the
+    car, Dec 2026): a capture that times out leaves its job queued, stop() queues behind it and waits
+    forever, and only cancel_all_and_flush() clears the queue."""
+
+    def __init__(self, good):
+        super().__init__(good=good)
+        self.jobs = 0
+        self.lock = threading.Lock()
+        self.flushed = threading.Event()
+        self.cancels = 0
+
+    def capture_array(self, _name, **kw):
+        if self.captures >= self.good:
+            self.captures += 1
+            with self.lock:
+                self.jobs += 1                     # the job stays queued after the timeout
+            time.sleep(0.02)
+            if self.flushed.is_set():
+                raise RuntimeError("cancelled")    # stands in for concurrent.futures.CancelledError
+            raise TimeoutError
+        return super().capture_array(_name, **kw)
+
+    def cancel_all_and_flush(self):
+        with self.lock:
+            self.jobs = 0
+        self.cancels += 1
+        self.flushed.set()
+
+    def stop(self):
+        while True:                                # stop_ only runs once no capture job is ahead of it
+            with self.lock:
+                if self.jobs == 0:
+                    break
+            time.sleep(0.01)
+        self.started = False
+
+
+def test_stall_release_flushes_queued_capture_jobs_so_the_camera_closes(fast):
+    """Regression: with dead capture jobs queued, stop() never returned, the release was abandoned and
+    every reopen found the device busy until a restart."""
+    dead = JobQueuePicam(good=3)
+    cam = FakeCam([dead])
+    cam.start()
+    try:
+        assert _wait(lambda: dead.jobs > 0)
+        assert _wait(lambda: len(cam.picams) == 2 and cam.available, timeout=3.0)
+        assert dead.cancels >= 1
+        assert dead.closed and not dead.started   # really released, not abandoned
+        seq = cam._frame_seq
+        assert _wait(lambda: cam._frame_seq > seq + 3)
+    finally:
+        cam.stop()
+
+
 def test_timeouts_are_left_to_the_watchdog_not_counted_as_failures(fast):
     class Timeouts(HangingPicam):
         def capture_array(self, _name, **kw):

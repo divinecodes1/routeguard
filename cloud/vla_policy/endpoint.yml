@@ -1,0 +1,5 @@
+# Azure ML managed online endpoint for the small VLA driving policy. Key auth: the key goes into the
+# car's data/secrets.json, never into the repo. Created by deploy.py for test windows only.
+$schema: https://azuremlschemas.azureedge.net/latest/managedOnlineEndpoint.schema.json
+name: picar-vla-policy
+auth_mode: key

@@ -1,0 +1,19 @@
+# One CPU instance: the policy is ~0.5 M parameters in ONNX, a few ms per request on CPU.
+# Billed per hour while it exists, even with no traffic. deploy.py overrides code_configuration.code
+# (a staged folder: score.py + training/covla/common.py) and model.path (export_onnx.py output).
+$schema: https://azuremlschemas.azureedge.net/latest/managedOnlineDeployment.schema.json
+name: blue
+endpoint_name: picar-vla-policy
+model:
+  path: ../../models/vla_policy
+code_configuration:
+  code: .
+  scoring_script: score.py
+environment:
+  image: mcr.microsoft.com/azureml/openmpi4.1.0-ubuntu22.04:latest
+  conda_file: conda.yml
+instance_type: Standard_DS2_v2      # same SKU as the RouteGuard fusion endpoint; Standard_F2s_v2 also works
+instance_count: 1
+request_settings:
+  request_timeout_ms: 2000          # the car drops replies older than its own limit anyway
+  max_concurrent_requests_per_instance: 2

@@ -23,3 +23,9 @@ AGENTS.md
 
 # Windows PowerShell module cache (written by the shell, not project code)
 Microsoft/
+
+# CoVLA-trained policy (training/covla): run folders, exported models and inspection pictures.
+# The CoVLA license forbids redistributing the data or derivatives (trained weights) - never commit them.
+runs/
+models/vla_policy/
+covla_inspect/
