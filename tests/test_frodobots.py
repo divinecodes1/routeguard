@@ -85,6 +85,14 @@ def test_spread_picks_evenly():
     assert fb.spread([1, 2], 5) == [1, 2] and fb.spread([1, 2], 0) == [1, 2]
 
 
+def test_index_must_fill_the_video_exactly():
+    eps = [{"t0": 0.0, "n": 30}, {"t0": 3.0, "n": 20}, {"t0": 5.0, "n": 5}]
+    assert fb.index_problem(eps, 10) is None and fb.index_problem(eps, 10, 55) is None
+    assert "has 40" in fb.index_problem(eps, 10, 40)
+    assert "overlap" in fb.index_problem([eps[0], {"t0": 0.0, "n": 10}], 10)
+    assert "gap" in fb.index_problem([eps[0], eps[2]], 10) and "gap" in fb.index_problem(eps[1:], 10)
+
+
 # ============================================================== files, end to end
 def make_dataset(root: Path, frozen_ep: int = 3) -> int:
     """5 recordings of 80 frames in one video; recording 3 has a frozen camera, 4 is elsewhere."""
@@ -151,6 +159,17 @@ def test_convert_end_to_end(tmp_path):
     stamp = (out / "videos" / "000-002.json").stat().st_mtime_ns
     assert fb.main(args) == 0 and (out / "videos" / "000-002.json").stat().st_mtime_ns == stamp    # resumed
     assert before["frames"] > 0
+
+
+def test_video_claimed_by_two_sets_of_recordings_is_refused(tmp_path):
+    make_dataset(tmp_path / "src")
+    pq = pytest.importorskip("pyarrow.parquet")
+    index = tmp_path / "src" / "meta" / "episodes" / "chunk-000"
+    t = pq.read_table(index / "file-000.parquet")
+    other = t.set_column(0, "episode_index", [[90 + i for i in range(t.num_rows)]])
+    pq.write_table(other, index / "file-001.parquet")
+    assert fb.main(["convert", "--root", str(tmp_path / "src"), "--out", str(tmp_path / "sh"), "--workers", "1"]) == 1
+    assert not (tmp_path / "sh" / "scenes").exists()
 
 
 def test_pretrain_then_finetune_start_uses_the_frodobots_head(tmp_path):

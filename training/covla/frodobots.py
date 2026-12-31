@@ -10,6 +10,9 @@ What was measured on a sample (561 recordings from the start, middle and end) an
   * the driver's command is observation.action_original. observation.action_mbra did not match the
     commands, wheels, gyro or pictures at all, and `action` has impossible values elsewhere in the set.
   * full command = about 0.8 m/s and 0.6 rad/s; angular + = LEFT, so it is negated (car: + = right).
+  * in 152 of the 935 front videos the index does not add up (recordings overlap or leave gaps). In the
+    one examined, two of three sets of recordings had steering that did not belong to the pictures.
+    Such videos are neither downloaded nor converted.
   * the picture reacts late, so a frame is paired with the command given --delay frames earlier.
 The robot steers with its wheel speeds. Its path curvature (turn rate / speed) is converted to the
 front-wheel angle that makes the PiCar drive the same curve, as a fraction of STEER_REF_DEG. Turning on the spot has no such angle
@@ -157,6 +160,27 @@ def load_index(root: Path) -> dict[tuple[int, int], list[dict]]:
             e = {v: r[k] for k, v in cols.items()}
             out.setdefault((e["vc"], e["vf"]), []).append(e)
     return {k: sorted(v, key=lambda e: e["t0"]) for k, v in sorted(out.items())}
+
+
+def index_problem(eps: list[dict], fps: float, video_frames: int | None = None) -> str | None:
+    """Why the recordings listed for one video cannot be trusted, or None. They must fill the video from
+    frame 0 without overlaps or gaps, else pictures get another recording's steering."""
+    at = 0
+    for e in eps:
+        start = round(e["t0"] * fps)
+        if start != at:
+            return f"recordings {'overlap' if start < at else 'leave a gap'} at frame {min(start, at)}"
+        at += e["n"]
+    if video_frames is not None and video_frames != at:
+        return f"index lists {at} frames, the video has {video_frames}"
+    return None
+
+
+def count_frames(path: Path) -> int:
+    import av
+
+    with av.open(str(path)) as box:
+        return box.streams.video[0].frames
 
 
 def spread(items: list, n: int) -> list:
@@ -308,16 +332,21 @@ def cmd_convert(args) -> int:
         print(f"dataset runs at {fps} fps, the policy at {C.RATE_HZ} Hz - not supported", file=sys.stderr)
         return 1
     index = load_index(args.root)
-    jobs, missing = [], 0
+    jobs, missing, excluded = [], 0, {}
     for key, eps in index.items():
         if not (args.root / _video_rel(*key)).is_file():
             continue
         if not all((args.root / _data_rel(e["dc"], e["df"])).is_file() for e in eps):
             missing += 1
             continue
+        why = index_problem(eps, fps, count_frames(args.root / _video_rel(*key)))
+        if why:
+            excluded[f"{key[0]:03d}/{key[1]:03d}"] = why
+            print(f"  video {key[0]:03d}/{key[1]:03d} left out: {why}", flush=True)
+            continue
         jobs.append((args.root, args.out, key, spread(eps, args.episodes_per_video), args.delay, fps))
     if not jobs:
-        print(f"no front video with its data table under {args.root} - run the download step first", file=sys.stderr)
+        print(f"no usable front video with its data table under {args.root} - run the download step first", file=sys.stderr)
         return 1
     args.out.mkdir(parents=True, exist_ok=True)
     print(f"{len(jobs)} video files to convert ({missing} without their data table), {args.workers} workers", flush=True)
@@ -347,11 +376,12 @@ def cmd_convert(args) -> int:
         # places are only numbered here: exact positions of the robots are not needed for training
         "scenes": {s: {"split": split[v["place"]], "place": sorted(places).index(v["place"])} for s, v in scenes.items()},
         "places": len(places), "frames": sum(count.values()), "frames_by_split": count, "dropped": dropped,
+        "excluded_videos": excluded,
         "errors": {f"{k[0]:03d}/{k[1]:03d}": r["error"] for k, r in results.items() if "error" in r},
         "sign_check": statistics(args.out, sorted(scenes)), "seconds": round(time.time() - t0, 1),
     }
     C.dump_json(manifest, args.out / "manifest.json")
-    print(json.dumps({k: manifest[k] for k in ("frames_by_split", "places", "dropped", "errors", "sign_check", "seconds")}, indent=2))
+    print(json.dumps({k: manifest[k] for k in ("frames_by_split", "places", "dropped", "excluded_videos", "errors", "sign_check", "seconds")}, indent=2))
     if not count["val"]:
         print("WARNING: no validation frames - convert more video files", file=sys.stderr)
     return 1 if manifest["errors"] or not scenes else 0
@@ -375,7 +405,10 @@ def cmd_download(args) -> int:
     for n in meta:
         get(n)
     index = load_index(args.root)
-    chosen = spread(sorted(index), args.videos)
+    fps = float(json.loads((args.root / "meta" / "info.json").read_text())["fps"])
+    clean = [k for k in sorted(index) if index_problem(index[k], fps) is None]
+    print(f"{len(clean)} of {len(index)} videos have a consistent index", flush=True)
+    chosen = spread(clean, args.videos)
     names = [_video_rel(*k) for k in chosen] + sorted({_data_rel(e["dc"], e["df"]) for k in chosen for e in index[k]})
     absent = [n for n in names if n not in sizes]
     if absent:

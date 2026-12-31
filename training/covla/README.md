@@ -113,6 +113,8 @@ in the header of `frodobots.py`. Things to know:
 
 - It has its own action head (`frodobots`), and fine-tuning starts the PiCar head from it. `export_onnx.py` refuses this head,
   because its outputs are fractions of that robot's range, not PiCar commands.
+- About one video in six has a faulty index (pictures paired with another recording's steering). They are left out and listed
+  under `excluded_videos`.
 - Standing still is left out, so the model does not learn to stop. The car's own safety layers stay responsible for that.
 - `pretrain --init runs/covla_pre/best.pt` continues from a CoVLA model and keeps its words. The result is then also
   covered by the CoVLA licence. Train without `--init` for a model that is not.
