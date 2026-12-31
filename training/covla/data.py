@@ -1,4 +1,4 @@
-"""PyTorch datasets: CoVLA shards (preprocess.py) and PiCar teleop episodes - either the raw recordings
+"""PyTorch datasets: pre-training shards (CoVLA from preprocess.py, FrodoBots from frodobots.py) and PiCar teleop episodes - either the raw recordings
 (data/teleop, read in place) or a pack made by training/vla/pack_teleop.py (same selection rules).
 
 Both yield the same sample layout:
@@ -51,6 +51,7 @@ class CovlaShards(Dataset):
                  caption_dropout: float = 0.3, mirror_p: float = 0.5, max_scenes: int = 0):
         self.root = Path(root)
         man = json.loads((self.root / "manifest.json").read_text())
+        self.domain = man.get("domain", "covla")       # which action head these targets belong to
         ids = sorted(s for s, v in man["scenes"].items() if v["split"] == split)
         if max_scenes:
             ids = ids[:max_scenes]
@@ -105,7 +106,7 @@ class CovlaShards(Dataset):
             traj[:, 1] *= -1
         tokens = self.vocab.encode(text, mirror=mirror) if self.vocab else [C.PAD] * C.MAX_TOKENS
         proprio = s["proprio"][hist]
-        return _pack(frames, tokens, proprio, actions, s["act_mask"][i], traj, s["traj_mask"][i], "covla")
+        return _pack(frames, tokens, proprio, actions, s["act_mask"][i], traj, s["traj_mask"][i], self.domain)
 
 
 class TeleopEpisodes(Dataset):

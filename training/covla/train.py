@@ -1,4 +1,4 @@
-"""Train the small VLA policy: pre-train on CoVLA, then fine-tune on the PiCar teleop recordings.
+"""Train the small VLA policy: pre-train on CoVLA or FrodoBots, then fine-tune on the PiCar teleop recordings.
 
   python -m training.covla.train pretrain --shards D:/covla_shards --out runs/covla_pre --epochs 15
   python -m training.covla.train finetune --teleop data/teleop --init runs/covla_pre/best.pt --out runs/picar_ft
@@ -30,8 +30,8 @@ from training.covla import common as C  # noqa: E402
 from training.covla.data import CovlaShards, TeleopEpisodes  # noqa: E402
 from training.covla.model import PolicyNet, load_checkpoint  # noqa: E402
 
-STEER_UNITS = {"covla": (C.COVLA_STEER_REF_DEG, "steering-wheel deg"), "picar": (30.0, "deg")}
-SPEED_UNITS = {"covla": (C.COVLA_SPEED_REF, "m/s"), "picar": (100.0, "%")}
+STEER_UNITS = {"covla": (C.COVLA_STEER_REF_DEG, "steering-wheel deg"), "picar": (30.0, "deg"), "frodobots": (6.0, "deg")}
+SPEED_UNITS = {"covla": (C.COVLA_SPEED_REF, "m/s"), "picar": (100.0, "%"), "frodobots": (0.8, "m/s")}
 
 
 def pick_device(name: str) -> torch.device:
@@ -103,8 +103,8 @@ def evaluate(net: PolicyNet, loader: DataLoader, dev: torch.device, domain: str,
             f"steer_mae_{su.replace(' ', '_')}": mae[0] * sref, f"speed_mae_{vu}": mae[1] * vref, "samples": int(n)}
 
 
-def save(path: Path, net: PolicyNet, vocab: C.Vocab, stage: str, args, epoch: int, metrics: dict) -> None:
-    ck = {"model": net.state_dict(), "model_config": dict(net.config), "vocab": vocab.to_json(), "stage": stage,
+def save(path: Path, net: PolicyNet, vocab: C.Vocab, stage: str, domain: str, args, epoch: int, metrics: dict) -> None:
+    ck = {"model": net.state_dict(), "model_config": dict(net.config), "vocab": vocab.to_json(), "stage": stage, "domain": domain,
           "epoch": epoch, "metrics": metrics, "git": git_commit(),
           "args": {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items() if k != "func"},
           "constants": {"img": [C.IMG_H, C.IMG_W], "rate_hz": C.RATE_HZ, "history": C.HISTORY, "chunk": C.CHUNK,
@@ -169,10 +169,10 @@ def run(net: PolicyNet, vocab: C.Vocab, train_ds, val_ds, domain: str, args, sta
         log.flush()
         print("  " + json.dumps(rec), flush=True)
         score = val.get("loss", train_loss)
-        save(out / "last.pt", net, vocab, stage, args, epoch, rec)
+        save(out / "last.pt", net, vocab, stage, domain, args, epoch, rec)
         if score < best:
             best = score
-            save(out / "best.pt", net, vocab, stage, args, epoch, rec)
+            save(out / "best.pt", net, vocab, stage, domain, args, epoch, rec)
     log.close()
     summary = {"stage": stage, "best_score": best, "epochs": args.epochs, "train_samples": len(train_ds),
                "val_samples": len(val_ds), "device": str(dev), "minutes": round((time.time() - t0) / 60, 2),
@@ -186,11 +186,23 @@ def cmd_pretrain(args) -> int:
     seed_all(args.seed)
     train_ds = CovlaShards(args.shards, "train", augment=True, max_scenes=args.max_scenes)
     val_ds = CovlaShards(args.shards, "val", augment=False, max_scenes=args.max_scenes)
+    if not len(train_ds):
+        print(f"no training samples in {args.shards}", file=sys.stderr)
+        return 1
+    domain = train_ds.domain
+    net = None
     vocab = C.Vocab.build(train_ds.captions(), max_size=args.vocab_size)
+    if args.init:
+        net, old, ck = load_checkpoint(args.init)
+        old.extend(vocab.to_json()[2:])                 # keep the checkpoint's word ids
+        vocab = old
+        net.grow_vocab(len(vocab))
+        print(f"initialised from {args.init} (domain {ck.get('domain', 'covla')}, epoch {ck.get('epoch')})")
     train_ds.vocab = val_ds.vocab = vocab
     print(f"vocabulary: {len(vocab)} words from {len(set(train_ds.captions()))} distinct captions")
-    net = PolicyNet(len(vocab))
-    run(net, vocab, train_ds, val_ds, "covla", args, "pretrain")
+    net = net or PolicyNet(len(vocab))
+    net.add_domain(domain)
+    run(net, vocab, train_ds, val_ds, domain, args, "pretrain")
     return 0
 
 
@@ -209,7 +221,7 @@ def cmd_finetune(args) -> int:
     if args.init:
         net, vocab, ck = load_checkpoint(args.init)
         if ck.get("stage") == "pretrain" and not args.fresh_head:
-            net.heads["picar"].load_state_dict(net.heads["covla"].state_dict())   # start from the driving prior
+            net.heads["picar"].load_state_dict(net.heads[ck.get("domain", "covla")].state_dict())   # start from the driving prior
         print(f"initialised from {args.init} (stage {ck.get('stage')}, epoch {ck.get('epoch')})")
     else:
         vocab, net = C.Vocab(), None
@@ -243,9 +255,10 @@ def main(argv=None) -> int:
         p.add_argument("--log-every", type=int, default=100)
         p.add_argument("--smoke", action="store_true", help="3 batches per epoch: installation check only")
 
-    p = sub.add_parser("pretrain", help="pre-train on CoVLA shards")
+    p = sub.add_parser("pretrain", help="pre-train on CoVLA or FrodoBots shards")
     common(p, 15, 3e-4, 128)
     p.add_argument("--shards", type=Path, required=True)
+    p.add_argument("--init", type=Path, help="continue from another pre-trained checkpoint (its licence terms carry over)")
     p.add_argument("--traj-weight", type=float, default=0.5, help="weight of the auxiliary future-path loss")
     p.add_argument("--vocab-size", type=int, default=8000)
     p.add_argument("--max-scenes", type=int, default=0, help="use only N scenes per split (0 = all)")
@@ -255,7 +268,7 @@ def main(argv=None) -> int:
     common(p, 30, 1e-4, 32)
     p.add_argument("--teleop", type=Path, required=True, help="data/teleop copied from the car")
     p.add_argument("--init", type=Path, help="pre-trained checkpoint (best.pt from pretrain)")
-    p.add_argument("--fresh-head", action="store_true", help="don't copy the CoVLA action head into the PiCar head")
+    p.add_argument("--fresh-head", action="store_true", help="don't copy the pre-trained action head into the PiCar head")
     p.add_argument("--freeze-encoder-epochs", type=int, default=3)
     p.add_argument("--results", default="success", help="episode results to use, comma separated")
     p.add_argument("--drop-intervened", action="store_true", help="leave out steps a safety layer changed")

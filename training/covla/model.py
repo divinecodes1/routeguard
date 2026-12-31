@@ -63,6 +63,16 @@ class PolicyNet(nn.Module):
         return {"actions": torch.tanh(self.heads[domain](z)).reshape(b, self.chunk, 2),
                 "traj": self.traj_head(z).reshape(b, self.traj_points, 2)}
 
+    def add_domain(self, domain: str, copy_from: str | None = None) -> None:
+        """Give a new platform its own action head (optionally starting from another head's weights)."""
+        if domain in self.heads:
+            return
+        head = nn.Linear(self.config["hidden"], self.chunk * 2).to(self.traj_head.weight.device)
+        if copy_from:
+            head.load_state_dict(self.heads[copy_from].state_dict())
+        self.heads[domain] = head
+        self.config["domains"] = [*self.config["domains"], domain]
+
     def grow_vocab(self, new_size: int) -> None:
         """Add embedding rows for words first seen in fine-tuning data (old rows are kept)."""
         old = self.embed

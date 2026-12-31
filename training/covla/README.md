@@ -96,6 +96,28 @@ python -m training.covla.train pretrain --shards D:/covla_shards --out runs/covl
 On Windows, if the data loader hangs, add `--workers 0`. Watch `val_steer_mae_*` and `val_speed_mae_*` in
 `runs/covla_pre/metrics.jsonl`. With the first 500 clips working, scale up with `--scenes 2000` in steps 2 and 4.
 
+## 5b. Or pre-train on FrodoBots (small robots, no login needed)
+
+[FrodoBots-7K](https://huggingface.co/datasets/BitRobot/berkeley-frodobots-lerobot-7k) is people driving small sidewalk robots
+outdoors: closer to the PiCar's size and camera height than CoVLA, but **without any instructions**.
+
+```bash
+python training/covla/frodobots.py download --root ~/frodobots --videos 8 --list-only   # index only (0.4 GB), shows the size
+python training/covla/frodobots.py download --root ~/frodobots --videos 8               # about 4 GB, 30-35 hours of driving
+python training/covla/frodobots.py convert  --root ~/frodobots --out ~/frodobots_shards
+python -m training.covla.train pretrain --shards ~/frodobots_shards --out runs/frodobots_pre --smoke
+```
+
+The converter prints a `sign_check`; do not train if it says SUSPICIOUS. What it corrects, and the measurements behind it, are
+in the header of `frodobots.py`. Things to know:
+
+- It has its own action head (`frodobots`), and fine-tuning starts the PiCar head from it. `export_onnx.py` refuses this head,
+  because its outputs are fractions of that robot's range, not PiCar commands.
+- Standing still is left out, so the model does not learn to stop. The car's own safety layers stay responsible for that.
+- `pretrain --init runs/covla_pre/best.pt` continues from a CoVLA model and keeps its words. The result is then also
+  covered by the CoVLA licence. Train without `--init` for a model that is not.
+- Licence tags differ: Apache-2.0 on this version, CC BY-SA 4.0 on the original. Settle this before publishing any weights.
+
 ## 6. Fine-tune on the car's recordings
 
 First pack the recordings on the car. This is quick, needs nothing extra installed, and reads `data/teleop` without changing it.
@@ -149,12 +171,27 @@ API (`POST <scoring URI>`, header `Authorization: Bearer <key>`):
 `images` holds 1–4 front-camera frames, oldest first, about 0.1 s apart. The reply looks like this:
 
 ```json
-{"request_id": "abc", "model_version": "picar-vla-1a2b3c4d5e6f", "dt_s": 0.1,
+{"request_id": "abc", "model_version": "picar-vla-1a2b3c4d5e6f", "domain": "picar", "dt_s": 0.1,
  "steps": [{"t_s": 0.1, "steer_deg": -12.3, "speed_pct": 24.0}, "... 10 steps"],
  "unknown_words": [], "latency_ms": 4.1}
 ```
 
 A bad request gets `{"error": ...}` and **no steps**. Steering is negative for left, ±30°.
+
+### Serving the pre-trained model (before any fine-tuning)
+
+The PiCar head is untrained until `finetune` has run, so export the CoVLA head instead:
+
+```bash
+python -m training.covla.export_onnx --ckpt runs/covla_pre2000/best.pt --domain covla --out models/vla_policy_covla
+python cloud/vla_policy/score.py --model-dir models/vla_policy_covla --image road.jpg --ego-speed 10
+python cloud/vla_policy/deploy.py create models/vla_policy_covla
+python cloud/vla_policy/deploy.py test road.jpg --ego-speed 10
+```
+
+This model needs `ego_speed_mps` (the filmed car's current speed) in every request. It answers with
+`steering_wheel_deg` (+ = right) and `speed_mps` for a full-size car. It is a demo of the pre-training and
+**must not drive the PiCar**: the field names differ from `steer_deg` / `speed_pct` so that it can't by accident.
 
 ## Not built yet: the car side
 

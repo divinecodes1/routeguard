@@ -7,6 +7,7 @@ opencv-python>=4.6,<5        # also decodes the CoVLA videos (FFmpeg is bundled 
 huggingface_hub>=0.23        # download.py (gated dataset: huggingface-cli login first)
 pandas>=2.0                  # only if CoVLA ships parquet/csv tables (inspect_covla.py tells you)
 pyarrow>=14                  # parquet support for pandas
+av>=12                       # frodobots.py: its videos are AV1, which OpenCV wheels may not decode
 pillow>=9.4                  # teleop converter's broken-JPEG check
 onnx>=1.15                   # export_onnx.py
 onnxruntime>=1.17            # export check + local test of cloud/vla_policy/score.py
