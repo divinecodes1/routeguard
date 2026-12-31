@@ -15,6 +15,11 @@ the car runs these steps receding-horizon, caps the speed itself, drops replies 
 and PiCar OS's safety layers (collision, edge, battery, E-stop) still apply to every step.
 Any problem returns {"error": reason} and no steps, so a bad request can never move the car.
 
+A model exported with --domain covla (pre-trained only, never fine-tuned on the PiCar) also needs
+"ego_speed_mps", the current speed of the filmed car, and answers in that car's units:
+  "steps": [{"t_s": 0.1, "steering_wheel_deg": -12.3, "speed_mps": 8.1}, ...], "domain": "covla"
+The field names differ on purpose: PiCar code that reads steer_deg / speed_pct cannot drive on them.
+
 Local test without Azure:
   python cloud/vla_policy/score.py --model-dir models/vla_policy --image f1.jpg --image f2.jpg --instruction "go"
 The same preprocessing as training (training/covla/common.py) is used; deploy.py stages it next to this file.
@@ -74,6 +79,19 @@ def _frames(images) -> np.ndarray:
     return np.stack(out).transpose(0, 3, 1, 2).astype(np.float32)[None]
 
 
+def _covla_proprio(ego_speed) -> np.ndarray:
+    """CoVLA training always had the current speed, so it is required; that car has no ultrasonic sensor."""
+    if ego_speed is None or isinstance(ego_speed, bool):
+        raise ValueError("ego_speed_mps (current speed in m/s) is required by this model")
+    try:
+        v = float(ego_speed)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("ego_speed_mps must be a number") from exc
+    if not math.isfinite(v) or v < 0:
+        raise ValueError("ego_speed_mps must be a number >= 0")
+    return np.tile(np.asarray([C.covla_speed_norm(v), 1.0, 1.0, 0.0], np.float32), (1, C.HISTORY, 1))
+
+
 def _proprio(ultrasonic) -> np.ndarray:
     us = None
     if ultrasonic is not None:
@@ -94,15 +112,22 @@ def predict(state: dict, req: dict) -> dict:
     if not isinstance(text, str) or len(text) > MAX_INSTRUCTION:
         raise ValueError(f"instruction must be a string of at most {MAX_INSTRUCTION} characters")
     tokens = np.asarray([vocab.encode(text)], np.int64)
+    domain = meta.get("domain", "picar")
+    proprio = _covla_proprio(req.get("ego_speed_mps")) if domain == "covla" else _proprio(req.get("ultrasonic_cm"))
     acts = state["sess"].run(["actions"], {"images": _frames(req.get("images")), "tokens": tokens,
-                                           "proprio": _proprio(req.get("ultrasonic_cm"))})[0][0]
+                                           "proprio": proprio})[0][0]
     if not np.all(np.isfinite(acts)):
         raise ValueError("model produced a non-finite action")
     dt = 1.0 / float(meta.get("rate_hz", C.RATE_HZ))
-    steps = [{"t_s": round(dt * (k + 1), 3),
-              "steer_deg": round(float(np.clip(a[0], -1, 1)) * meta["steer_deg_per_unit"], 2),
-              "speed_pct": round(float(np.clip(a[1], -1, 1)) * meta["speed_pct_per_unit"], 1)} for k, a in enumerate(acts)]
-    return {"request_id": req.get("request_id"), "model_version": meta["model_version"], "dt_s": dt, "steps": steps,
+    acts = np.clip(acts, -1, 1)
+    if domain == "covla":
+        steps = [{"t_s": round(dt * (k + 1), 3), "steering_wheel_deg": round(float(a[0]) * C.COVLA_STEER_REF_DEG, 1),
+                  "speed_mps": round(max(0.0, float(a[1])) * C.COVLA_SPEED_REF, 2)} for k, a in enumerate(acts)]
+    else:
+        steps = [{"t_s": round(dt * (k + 1), 3), "steer_deg": round(float(a[0]) * meta["steer_deg_per_unit"], 2),
+                  "speed_pct": round(float(a[1]) * meta["speed_pct_per_unit"], 1)} for k, a in enumerate(acts)]
+    return {"request_id": req.get("request_id"), "model_version": meta["model_version"], "domain": domain,
+            "dt_s": dt, "steps": steps,
             "unknown_words": sorted({w for w in C.tokenize(text) if w not in vocab.stoi}),
             "latency_ms": round((time.perf_counter() - t0) * 1000, 1)}
 
@@ -127,8 +152,9 @@ if __name__ == "__main__":
     ap.add_argument("--image", action="append", required=True, help="JPEG file, oldest first (1-4)")
     ap.add_argument("--instruction", default="")
     ap.add_argument("--ultrasonic", type=float)
+    ap.add_argument("--ego-speed", type=float, help="m/s, needed by a --domain covla model")
     a = ap.parse_args()
     _state.update(load(a.model_dir))
     body = {"images": [base64.b64encode(Path(p).read_bytes()).decode() for p in a.image],
-            "instruction": a.instruction, "ultrasonic_cm": a.ultrasonic}
+            "instruction": a.instruction, "ultrasonic_cm": a.ultrasonic, "ego_speed_mps": a.ego_speed}
     print(json.dumps(run(body), indent=2))

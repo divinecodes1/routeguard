@@ -341,6 +341,27 @@ def test_score_rejects_bad_requests_without_actions(monkeypatch, body):
     assert "error" in out and "steps" not in out
 
 
+def _covla_state(value=(0.5, 0.25)):
+    st = _state(value)
+    st["meta"] = {"model_version": "covla-pre-test", "rate_hz": 10.0, "domain": "covla", "vocab": st["meta"]["vocab"]}
+    return st
+
+
+def test_score_covla_model_uses_speed_and_cannot_be_read_as_picar_commands(monkeypatch):
+    st = _covla_state()
+    monkeypatch.setattr(score, "_state", st)
+    out = score.run({"images": [_b64_jpeg()], "ego_speed_mps": 10})
+    assert out["domain"] == "covla" and out["steps"][0] == {"t_s": 0.1, "steering_wheel_deg": 180.0, "speed_mps": 5.0}
+    assert st["sess"].calls[0]["proprio"][0, -1].tolist() == pytest.approx([0.5, 1, 1, 0])     # as in preprocess.py
+
+
+@pytest.mark.parametrize("speed", [None, "fast", -1, math.nan, True])
+def test_score_covla_model_needs_a_valid_speed(monkeypatch, speed):
+    monkeypatch.setattr(score, "_state", _covla_state())
+    out = score.run({"images": [_b64_jpeg()], "ego_speed_mps": speed})
+    assert "ego_speed_mps" in out["error"] and "steps" not in out
+
+
 def test_score_refuses_non_finite_model_output(monkeypatch):
     monkeypatch.setattr(score, "_state", _state((math.nan, 0.1)))
     assert "error" in score.run({"images": [_b64_jpeg()]})
@@ -399,6 +420,11 @@ def test_pretrain_finetune_export_end_to_end(tmp_path):
     pytest.importorskip("onnx")
     from training.covla import export_onnx
 
+    res = export_onnx.export(tmp_path / "pre" / "best.pt", tmp_path / "model_covla", "covla")
+    assert res["meta"]["model_version"].startswith("covla-pre-") and "steer_deg_per_unit" not in res["meta"]
+    if res["check"].startswith("ok"):
+        out = score.predict(score.load(tmp_path / "model_covla"), {"images": [_b64_jpeg()], "ego_speed_mps": 5})
+        assert len(out["steps"]) == C.CHUNK and "steering_wheel_deg" in out["steps"][0]
     res = export_onnx.export(tmp_path / "ft" / "best.pt", tmp_path / "model")
     assert (tmp_path / "model" / "policy.onnx").exists()
     meta = json.loads((tmp_path / "model" / "policy_meta.json").read_text())

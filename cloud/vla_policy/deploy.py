@@ -6,6 +6,7 @@ traffic. Create it for a test window and delete it right after. Never run this a
   python cloud/vla_policy/deploy.py create models/vla_policy     # export_onnx.py output folder
   python cloud/vla_policy/deploy.py test   frame1.jpg frame2.jpg --instruction "drive to the red box"
   python cloud/vla_policy/deploy.py delete
+A pre-trained-only model (export_onnx.py --domain covla) also needs --ego-speed <m/s> in the test.
 
 Needs the az CLI with the ml extension (az extension add -n ml), az login, and an Azure ML workspace
 (the RouteGuard one by default). Settings come from the environment:
@@ -77,11 +78,12 @@ def create(model_dir: Path) -> None:
     print(f"Delete after the test window:   python {Path(__file__).name} delete")
 
 
-def test(images: list[Path], instruction: str, ultrasonic: float | None) -> None:
+def test(images: list[Path], instruction: str, ultrasonic: float | None, ego_speed: float | None = None) -> None:
     uri = az("ml", "online-endpoint", "show", "-n", EP, "--query", "scoring_uri", "-o", "tsv", capture=True)
     key = az("ml", "online-endpoint", "get-credentials", "-n", EP, "--query", "primaryKey", "-o", "tsv", capture=True)
     body = json.dumps({"images": [base64.b64encode(p.read_bytes()).decode() for p in images],
-                       "instruction": instruction, "ultrasonic_cm": ultrasonic, "request_id": "deploy-test"}).encode()
+                       "instruction": instruction, "ultrasonic_cm": ultrasonic, "ego_speed_mps": ego_speed,
+                       "request_id": "deploy-test"}).encode()
     req = urllib.request.Request(uri, data=body, method="POST",
                                  headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
     with urllib.request.urlopen(req, timeout=30) as r:
@@ -97,12 +99,13 @@ def main(argv=None) -> int:
     p.add_argument("images", type=Path, nargs="+", help="1-4 JPEG frames, oldest first")
     p.add_argument("--instruction", default="")
     p.add_argument("--ultrasonic", type=float)
+    p.add_argument("--ego-speed", type=float, help="m/s, needed by a --domain covla model")
     sub.add_parser("delete")
     args = ap.parse_args(argv)
     if args.cmd == "create":
         create(args.model_dir)
     elif args.cmd == "test":
-        test(args.images, args.instruction, args.ultrasonic)
+        test(args.images, args.instruction, args.ultrasonic, args.ego_speed)
     else:
         az("ml", "online-endpoint", "delete", "-n", EP, "--yes")
     return 0

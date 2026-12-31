@@ -1,6 +1,7 @@
 """Export a fine-tuned checkpoint to ONNX for serving (cloud/vla_policy, Azure ML endpoint).
 
   python -m training.covla.export_onnx --ckpt runs/picar_ft/best.pt --out models/vla_policy
+  python -m training.covla.export_onnx --ckpt runs/covla_pre/best.pt --domain covla --out models/vla_policy_covla
 
 Writes <out>/policy.onnx and <out>/policy_meta.json (vocabulary, input contract, action scaling,
 training metrics). If onnxruntime is installed it also checks that ONNX and PyTorch agree.
@@ -80,11 +81,16 @@ def export(ckpt: Path, out: Path, domain: str = "picar", opset: int = 17) -> dic
     except TypeError:                                  # older torch without the dynamo argument
         torch.onnx.export(graph, (images, tokens, proprio), str(path), **kw)
     digest = hashlib.sha256(path.read_bytes()).hexdigest()[:12]
-    meta = {"model_version": f"picar-vla-{digest}", "exported": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    meta = {"model_version": f"{'picar-vla' if domain == 'picar' else 'covla-pre'}-{digest}", "exported": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "checkpoint": {"stage": ck.get("stage"), "epoch": ck.get("epoch"), "git": ck.get("git"),
                            "metrics": ck.get("metrics")},
             "domain": domain, "vocab": vocab.to_json(), **ck["constants"],
-            "action_columns": ["steer_norm", "speed_norm"], "steer_deg_per_unit": 30.0, "speed_pct_per_unit": 100.0}
+            "action_columns": ["steer_norm", "speed_norm"]}
+    if domain == "picar":                              # score.py uses common.py's CoVLA scales for the other head
+        meta |= {"steer_deg_per_unit": 30.0, "speed_pct_per_unit": 100.0}
+    else:
+        meta["steer_norm"] = f"steering-wheel deg / {C.COVLA_STEER_REF_DEG:g}, + = right"
+        meta["speed_norm"] = f"m/s / {C.COVLA_SPEED_REF:g}"
     (out / "policy_meta.json").write_text(json.dumps(meta, indent=1))
     check = verify(model, path)
     print(json.dumps({"onnx": str(path), "model_version": meta["model_version"], "check": check}, indent=2))
